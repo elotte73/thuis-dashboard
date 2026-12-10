@@ -79,7 +79,13 @@ function writeSettings(s) {
 let settings = readSettings();
 
 // Kan het dashboard in de datamap schrijven? Zo niet, dan gaan instellingen en de Spotify-koppeling na een herstart verloren.
+let DATA_INFO = {};
 function checkDataWritable() {
+  try {
+    const st = fs.statSync(DATA_DIR);
+    DATA_INFO = { dir: DATA_DIR, owner: `${st.uid}:${st.gid}`, mode: (st.mode & 0o777).toString(8) };
+  } catch (e) { DATA_INFO = { dir: DATA_DIR, exists: false }; }
+  try { DATA_INFO.user = `${process.getuid()}:${process.getgid()}`; } catch (e) { /* niet op elk systeem */ }
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const f = path.join(DATA_DIR, '.schrijftest');
@@ -87,6 +93,7 @@ function checkDataWritable() {
     fs.unlinkSync(f);
     return true;
   } catch (err) {
+    DATA_INFO.error = err.code || err.message;
     console.warn(`[data] de map ${DATA_DIR} is niet schrijfbaar (${err.code || err.message}). Instellingen en de Spotify-koppeling gaan na een herstart verloren.`);
     return false;
   }
@@ -131,7 +138,7 @@ const app = express();
 app.use(express.json({ limit: '64kb' }));
 
 app.get('/healthz', (req, res) => {
-  res.status(homey.status === 'online' ? 200 : 503).json({ status: homey.status, version: VERSION.version, build: VERSION.build, sha: VERSION.shortSha, dataWritable: DATA_WRITABLE });
+  res.status(homey.status === 'online' ? 200 : 503).json({ status: homey.status, version: VERSION.version, build: VERSION.build, sha: VERSION.shortSha, dataWritable: DATA_WRITABLE, data: DATA_WRITABLE ? undefined : DATA_INFO });
 });
 
 app.get('/api/version', (req, res) => res.json(VERSION));

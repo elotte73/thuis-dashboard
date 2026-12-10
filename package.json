@@ -1,6 +1,6 @@
 {
   "name": "thuis-dashboard",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Eigen dashboard voor Homey Pro, draait lokaal op de NAS",
   "main": "server/index.js",
   "scripts": {
