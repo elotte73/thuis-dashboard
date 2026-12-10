@@ -22,6 +22,21 @@ const ROLE_NAMES = {
   thermostat: process.env.THERMOSTAT_DEVICE || '',
 };
 
+// Versie: nummer uit package.json, bouwgegevens uit GitHub Actions.
+const REPO_URL = 'https://github.com/elotte73/thuis-dashboard';
+const VERSION = (() => {
+  const sha = /^[0-9a-f]{7,40}$/i.test(process.env.GIT_SHA || '') ? process.env.GIT_SHA : null;
+  return {
+    version: require('../package.json').version,
+    build: Number(process.env.BUILD_NUMBER) || null,
+    sha,
+    shortSha: sha ? sha.slice(0, 7) : null,
+    builtAt: process.env.BUILD_DATE || null,
+    startedAt: new Date().toISOString(),
+    url: sha ? `${REPO_URL}/commit/${sha}` : REPO_URL,
+  };
+})();
+
 const MOCK = process.env.HOMEY_MOCK === '1';
 if (!MOCK && (!HOMEY_ADDRESS || !HOMEY_TOKEN)) {
   console.error('HOMEY_ADDRESS en HOMEY_TOKEN moeten zijn ingesteld (zie README).');
@@ -72,7 +87,7 @@ function detectRoles() {
 }
 
 function fullState() {
-  return { ...homey.snapshot(), roles: detectRoles(), settings };
+  return { ...homey.snapshot(), roles: detectRoles(), settings, version: VERSION };
 }
 
 // ---------- HTTP ----------
@@ -80,8 +95,10 @@ const app = express();
 app.use(express.json({ limit: '64kb' }));
 
 app.get('/healthz', (req, res) => {
-  res.status(homey.status === 'online' ? 200 : 503).json({ status: homey.status });
+  res.status(homey.status === 'online' ? 200 : 503).json({ status: homey.status, version: VERSION.version, build: VERSION.build, sha: VERSION.shortSha });
 });
+
+app.get('/api/version', (req, res) => res.json(VERSION));
 
 app.get('/api/state', (req, res) => res.json(fullState()));
 
@@ -161,7 +178,7 @@ app.put('/api/settings', (req, res) => {
   res.json(settings);
 });
 
-app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], maxAge: '1h' }));
+app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], maxAge: 0 }));
 
 // ---------- WebSocket ----------
 const server = http.createServer(app);
@@ -194,7 +211,7 @@ homey.on('reload', () => broadcast({ type: 'state', state: fullState() }));
 homey.on('status', (status) => broadcast({ type: 'status', status, error: homey.lastError }));
 
 server.listen(PORT, () => {
-  console.log(`Thuis Dashboard draait op poort ${PORT}`);
+  console.log(`Thuis Dashboard ${VERSION.version} (build ${VERSION.build || '-'}, ${VERSION.shortSha || 'lokaal'}) draait op poort ${PORT}`);
   homey.start();
 });
 

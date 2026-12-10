@@ -52,7 +52,7 @@
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
-      if (msg.type === 'state') Object.assign(S, msg.state);
+      if (msg.type === 'state') { checkVersion(msg.state.version); Object.assign(S, msg.state); }
       else if (msg.type === 'cap') {
         const d = S.devices[msg.id];
         if (d) d.caps[msg.cap] = msg.value;
@@ -83,10 +83,30 @@
   function render() {
     applyTheme();
     renderStatus();
+    renderVersion();
     if (ui.tab === 'overzicht') $('#tab-overzicht').innerHTML = overzicht();
     if (ui.tab === 'energie') $('#tab-energie').innerHTML = energie();
     if (ui.tab === 'muziek' && !ui.sliding) $('#tab-muziek').innerHTML = muziek();
     updateProgress();
+  }
+
+  // Versie onderaan tonen; na een update op de NAS herlaadt de pagina zichzelf (handig voor de tablet).
+  let pageVersion = null;
+  function checkVersion(v) {
+    if (!v) return;
+    const key = `${v.version}|${v.sha || ''}`;
+    if (pageVersion && pageVersion !== key) { location.reload(); return; }
+    pageVersion = key;
+  }
+
+  function renderVersion() {
+    const v = S.version;
+    const el = $('#version');
+    if (!v || !el) return;
+    const built = v.builtAt ? new Date(v.builtAt).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
+    el.textContent = ['Thuis Dashboard ' + v.version, v.build ? `build ${v.build}` : 'lokale versie', built ? `gebouwd ${built}` : null, v.shortSha].filter(Boolean).join(' · ');
+    el.href = v.url;
+    el.title = 'Bekijk deze versie op GitHub';
   }
 
   function applyTheme() {
@@ -717,6 +737,6 @@
   setInterval(tick, 15000);
   setInterval(() => { if (ui.tab === 'energie') loadHistory(); }, 5 * 60 * 1000);
   setInterval(updateProgress, 1000);
-  api('GET', '/api/state').then((st) => { Object.assign(S, st); render(); }).catch(() => {});
+  api('GET', '/api/state').then((st) => { checkVersion(st.version); Object.assign(S, st); render(); }).catch(() => {});
   connect();
 })();
