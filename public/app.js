@@ -584,10 +584,10 @@
         ? `<div class="empty"><strong>Nog geen Sonos-favorieten</strong><p class="muted">Open de Sonos-app, zoek een Spotify-playlist, album of radiozender en kies <em>Toevoegen aan Sonos-favorieten</em>. Druk daarna hier op Vernieuwen.</p></div>`
         : `<div class="empty"><strong>Nog geen Sonos-afspeellijsten</strong><p class="muted">Afspeellijsten die je in de Sonos-app maakt, verschijnen hier. Spotify-playlists zet je het makkelijkst bij de favorieten.</p></div>`;
     } else {
-      body = `<div class="src-grid">${items.map((it, i) => `
-        <button type="button" class="src" data-act="sp-source" data-kind="${ui.srcTab}" data-item="${esc(it.id)}">
+      body = ui.favOpen ? favDetail() : `<div class="src-grid">${items.map((it, i) => `
+        <button type="button" class="src" data-act="${refOf(it) ? 'fav-open' : 'sp-source'}" data-kind="${ui.srcTab}" data-item="${esc(it.id)}">
           <div class="src-art" style="--h:${(i * 47) % 360}">${it.image ? `<img class="art-img" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}<span>${esc((it.name || '?').charAt(0).toUpperCase())}</span></div>
-          <strong>${esc(it.name)}</strong>${it.description ? `<span>${esc(it.description)}</span>` : ''}
+          <strong>${esc(it.name)}</strong><span>${esc(it.description || '')}${refOf(it) ? ' · nummers bekijken' : ''}</span>
         </button>`).join('')}</div>`;
     }
 
@@ -711,18 +711,36 @@
       ${r.playlists.length ? `<h3 class="sec">Playlists</h3><div class="src-grid">${r.playlists.map(tile).join('')}</div>` : ''}`;
   }
 
-  function spDetail() {
+  const refOf = (it) => (M.refs && it ? M.refs[String(it.name || '').trim().toLowerCase()] : null);
+
+  // Een Sonos-favoriet openen: de nummers komen van Spotify, "Afspelen" start de favoriet zelf.
+  function favDetail() {
+    const f = ui.favOpen;
+    const back = `<button type="button" class="btn sm back" data-act="sp-back">${ICON_BACK} Terug</button>`;
+    const play = `<button type="button" class="btn primary" data-act="sp-source" data-kind="${esc(f.kind)}" data-item="${esc(f.itemId)}">${ICON_PLAY_S} Afspelen</button>`;
+    const st = S.spotify || {};
+    if (!st.connected) {
+      return `${back}<div class="det-head"><div class="det-t"><span class="muted">Sonos-favoriet</span><h3>${esc(f.name)}</h3>
+        <div class="det-actions">${play}</div></div></div>
+        <p class="muted">Koppel Spotify (tabblad Spotify) om de nummers van deze favoriet te zien.</p>`;
+    }
+    return spDetail({ playAll: play, label: 'Sonos-favoriet', name: f.name, image: f.image });
+  }
+
+  function spDetail(opts = {}) {
     const d = SP.detail;
     const back = `<button type="button" class="btn sm back" data-act="sp-back">${ICON_BACK} Terug</button>`;
     if (SP.detailLoading || !d) return `${back}<p class="muted">Laden…</p>`;
     if (d.error) return `${back}<p class="err">${esc(d.error)}</p>`;
-    const it = d.item || {};
-    const playAll = it.kind === 'liked' ? '' : `<button type="button" class="btn primary" data-act="spf-play" data-uri="${esc(it.uri)}" data-name="${esc(it.name)}">${ICON_PLAY_S} ${it.kind === 'artist' ? 'Populaire nummers afspelen' : 'Alles afspelen'}</button>`;
+    const it = { ...(d.item || {}) };
+    if (opts.name) it.name = opts.name;
+    if (opts.image && !it.image) it.image = opts.image;
+    const playAll = opts.playAll ? opts.playAll : it.kind === 'liked' ? '' : `<button type="button" class="btn primary" data-act="spf-play" data-uri="${esc(it.uri)}" data-name="${esc(it.name)}">${ICON_PLAY_S} ${it.kind === 'artist' ? 'Populaire nummers afspelen' : 'Alles afspelen'}</button>`;
     return `${back}
       <div class="det-head">
         <div class="src-art det-art ${it.kind === 'artist' ? 'round-art' : ''}" style="--h:${hue(it.name)}">${it.image ? `<img class="art-img" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}<span>${esc((it.name || '?').charAt(0).toUpperCase())}</span></div>
         <div class="det-t">
-          <span class="muted">${{ album: 'Album', playlist: 'Playlist', artist: 'Artiest', liked: 'Bibliotheek' }[it.kind] || ''}</span>
+          <span class="muted">${opts.label || { album: 'Album', playlist: 'Playlist', artist: 'Artiest', liked: 'Bibliotheek' }[it.kind] || ''}</span>
           <h3>${esc(it.name || '')}</h3>
           <span class="muted">${esc(it.sub || '')}</span>
           <div class="det-actions">${playAll}${it.url ? `<a class="linkbtn" href="${esc(it.url)}" target="_blank" rel="noopener">Open in Spotify</a>` : ''}</div>
@@ -784,7 +802,14 @@
     } else if (act === 'sp-open') {
       openDetail(el.dataset.kind, el.dataset.id);
     } else if (act === 'sp-back') {
-      ui.detail = null; SP.detail = null; render();
+      ui.detail = null; ui.favOpen = null; SP.detail = null; render();
+    } else if (act === 'fav-open') {
+      const list = el.dataset.kind === 'favorite' ? M.favorites : M.playlists;
+      const it = (list || []).find((x) => x.id === el.dataset.item);
+      const ref = refOf(it);
+      if (!it || !ref) return;
+      ui.favOpen = { itemId: it.id, kind: el.dataset.kind, name: it.name, image: it.image };
+      if (S.spotify && S.spotify.connected) openDetail(ref.kind, ref.id); else render();
     }
   }
 
@@ -793,8 +818,13 @@
     if (!sel || M.loading) return;
     M.loading = true; M.error = null; schedule();
     try {
-      const r = await api('GET', `/api/music/sources?speaker=${encodeURIComponent(sel.id)}`);
+      const [r, sf] = await Promise.all([
+        api('GET', `/api/music/sources?speaker=${encodeURIComponent(sel.id)}`),
+        api('GET', '/api/sonos/favorites').catch(() => ({ favorites: [] })),
+      ]);
       M.favorites = r.favorites; M.playlists = r.playlists;
+      M.refs = {};
+      for (const f of sf.favorites || []) if (f.spotify) M.refs[f.title.trim().toLowerCase()] = f.spotify;
     } catch (e) {
       M.error = e.message;
     } finally {
@@ -847,7 +877,7 @@
         setTimeout(() => { delete ui.pendingJoin[id]; schedule(); }, 1200);
       }
     } else if (act === 'src-tab') {
-      ui.srcTab = el.dataset.kind; render();
+      ui.srcTab = el.dataset.kind; ui.favOpen = null; ui.detail = null; SP.detail = null; render();
     } else if (act === 'src-refresh') {
       M.favorites = null; M.playlists = null; loadSources();
     } else if (act === 'spf-play') {
@@ -860,7 +890,7 @@
       } finally {
         el.classList.remove('busy');
       }
-    } else if (['sp-auth', 'sp-finish', 'sp-disconnect', 'sp-open', 'sp-back'].includes(act)) {
+    } else if (['sp-auth', 'sp-finish', 'sp-disconnect', 'sp-open', 'sp-back', 'fav-open'].includes(act)) {
       await spotifyAction(act, el);
     } else if (act === 'sp-source') {
       const sel = selectedSpeaker();
@@ -962,7 +992,7 @@
 
     const act = el.dataset.act;
     try {
-      if (act.startsWith('sp-') || act.startsWith('spf-') || act.startsWith('src-')) {
+      if (act.startsWith('sp-') || act.startsWith('spf-') || act.startsWith('src-') || act === 'fav-open') {
         await musicAction(act, el);
       } else if (act === 'expand') {
         ui.expanded[el.dataset.zone] = !ui.expanded[el.dataset.zone];

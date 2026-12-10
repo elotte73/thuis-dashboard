@@ -235,6 +235,7 @@ app.post('/api/music/spotify', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get('/api/sonos/favorites', wrap(async (req, res) => res.json({ favorites: await sonos.favorites() })));
 app.get('/api/sonos/debug', (req, res) => res.json(sonos.debug ? sonos.debug() : { status: sonos.status }));
 
 // ---------- Spotify ----------

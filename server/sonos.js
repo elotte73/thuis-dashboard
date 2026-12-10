@@ -42,6 +42,16 @@ function seconds(t) {
 }
 const norm = (s) => String(s || '').toLowerCase().replace(/^sonos\s+/, '').replace(/[^a-z0-9]/g, '');
 
+// Uit een Sonos-adres als x-rincon-cpcontainer:1006206cspotify%3aplaylist%3aABC de Spotify-bron halen.
+function spotifyRef(text) {
+  let t = String(text || '');
+  for (let i = 0; i < 3; i++) { try { t = decodeURIComponent(t); } catch (e) { break; } }
+  if (/spotify:user:[^:\s]+:collection/i.test(t) || /spotify:collection/i.test(t)) return { kind: 'liked', id: 'liked' };
+  const m = /spotify:(playlist|album|artistTopTracks|artist|track):([A-Za-z0-9]{10,40})/.exec(t);
+  if (!m) return null;
+  return { kind: m[1] === 'artistTopTracks' ? 'artist' : m[1], id: m[2] };
+}
+
 function expandSubnet(cidr) {
   const m = /^(\d+)\.(\d+)\.(\d+)\.\d+\/24$/.exec(String(cidr).trim());
   if (!m) return [];
@@ -344,6 +354,27 @@ class SonosLocal extends EventEmitter {
     this.emitChange(true);
   }
 
+  // Sonos-favorieten met de Spotify-bron erachter, zodat het dashboard de nummers kan tonen.
+  async favorites() {
+    if (this.status !== 'online') throw httpError(503, 'Het dashboard kan de Sonos-speakers niet rechtstreeks bereiken');
+    const host = Object.values(this.rooms)[0].host;
+    const xml = await this.soap(host, 'ContentDirectory', 'Browse', {
+      ObjectID: 'FV:2', BrowseFlag: 'BrowseDirectChildren', Filter: '*', StartingIndex: 0, RequestedCount: 200, SortCriteria: '',
+    });
+    const didl = decode(tag(xml, 'Result'));
+    const out = [];
+    const itemRe = /<item\b[^>]*>([\s\S]*?)<\/item>/g;
+    let m;
+    while ((m = itemRe.exec(didl))) {
+      const body = m[1];
+      const title = decode(tag(body, 'dc:title'));
+      const res = decode((/<res\b[^>]*>([^<]*)<\/res>/.exec(body) || [])[1] || '');
+      const md = decode(tag(body, 'r:resMD') || '');
+      out.push({ title, spotify: spotifyRef(`${res} ${md}`) });
+    }
+    return out;
+  }
+
   // Eén speaker laten meespelen met de groep van een andere speaker (rechtstreeks, zonder cloud).
   async joinGroup(memberId, targetId) {
     const { room } = this.roomFor(memberId);
@@ -405,4 +436,4 @@ class SonosLocal extends EventEmitter {
   }
 }
 
-module.exports = { SonosLocal, expandSubnet };
+module.exports = { SonosLocal, expandSubnet, spotifyRef };
