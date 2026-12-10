@@ -26,11 +26,10 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
           # Klassiek image-formaat, zonder extra metadata: werkt ook met oudere Docker-versies (Synology).
           provenance: false
           sbom: false
-          outputs: type=registry,oci-mediatypes=false
+          outputs: type=registry,oci-mediatypes=false,push=true
           tags: |
             ${{ steps.name.outputs.image }}:latest
             ${{ steps.name.outputs.image }}:${{ github.sha }}
