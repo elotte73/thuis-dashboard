@@ -222,6 +222,8 @@ class MockSpotify {
 class MockCalendars {
   constructor(family) { this.family = family; this.extra = []; this.cache = new Map(); }
   keyUploaded() { return true; }
+  loadIcs(url, force) { return require('./calendars').Calendars.prototype.loadIcs.call(this, url, force); }
+  extraInfo() { return require('./calendars').Calendars.prototype.extraInfo.call(this); }
   serviceEmail() { return 'dashboard@thuis-dashboard-123.iam.gserviceaccount.com'; }
   saveKey() { return this.serviceEmail(); }
   async events(from, to) {

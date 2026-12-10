@@ -349,6 +349,7 @@ app.post('/api/family/google-key', express.json({ limit: '32kb' }), wrap(async (
 app.get('/api/family/calendars/check', wrap(async (req, res) => { family.requirePin(pinOf(req)); res.json(await calendars.check()); }));
 
 // Agenda: afspraken ophalen, toevoegen en verwijderen
+app.get('/api/agenda/extra', wrap(async (req, res) => res.json(calendars.extraInfo ? await calendars.extraInfo() : [])));
 app.get('/api/agenda', wrap(async (req, res) => {
   const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : familyToday();
   let to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : addDays(from, 6);

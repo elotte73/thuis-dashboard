@@ -177,14 +177,8 @@ class Calendars {
         out[who] = { ok: true, message: 'Gekoppeld' };
       } catch (err) { out[who] = { ok: false, message: err.message }; }
     }
-    for (const cal of this.family.data.extraCals || []) {
-      try {
-        const res = await fetch(cal.url, { signal: AbortSignal.timeout(15000) });
-        const body = res.ok ? await res.text() : '';
-        const n = /BEGIN:VCALENDAR/.test(body) ? parseIcs(body).length : -1;
-        out[`extra:${cal.id}`] = n >= 0 ? { ok: true, message: `${n} afspraken gevonden` } : { ok: false, message: `Geen agenda op deze link (HTTP ${res.status})` };
-      } catch (err) { out[`extra:${cal.id}`] = { ok: false, message: err.message }; }
-      if (this.icsCache) this.icsCache.delete(cal.url);
+    for (const x of await this.extraInfo()) {
+      out[`extra:${x.id}`] = x.error ? { ok: false, message: x.error } : { ok: true, message: x.count ? `${x.count} afspraken (${x.first} t/m ${x.last})` : 'Geen afspraken gevonden' };
     }
     if (this.family.data.afvalUrl) {
       await this.loadAfval(true);
@@ -210,30 +204,45 @@ class Calendars {
   }
 
   // ---------- extra agenda's via iCal (bijvoorbeeld AZ-wedstrijden) ----------
+  async loadIcs(url, force = false) {
+    this.icsCache = this.icsCache || new Map();
+    let hit = this.icsCache.get(url);
+    if (!force && hit && Date.now() - hit.at < 60 * 60000) return hit;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'thuis-dashboard' } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.text();
+      if (!/BEGIN:VCALENDAR/.test(body)) throw new Error('dit is geen agenda-bestand');
+      hit = { at: Date.now(), events: parseIcs(body), error: null };
+    } catch (err) {
+      hit = { at: Date.now(), events: (hit && hit.events) || [], error: err.message };
+    }
+    this.icsCache.set(url, hit);
+    return hit;
+  }
+
   async extraEvents(from, to, errors) {
     const list = this.family.data.extraCals || [];
-    this.icsCache = this.icsCache || new Map();
     const out = [];
     await Promise.all(list.map(async (cal) => {
-      let hit = this.icsCache.get(cal.url);
-      if (!hit || Date.now() - hit.at > 60 * 60000) {
-        try {
-          const res = await fetch(cal.url, { signal: AbortSignal.timeout(15000), headers: { Accept: 'text/calendar' } });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const body = await res.text();
-          if (!/BEGIN:VCALENDAR/.test(body)) throw new Error('dit is geen agenda-bestand');
-          hit = { at: Date.now(), events: parseIcs(body), error: null };
-        } catch (err) {
-          hit = { at: Date.now(), events: (hit && hit.events) || [], error: err.message };
-        }
-        this.icsCache.set(cal.url, hit);
-      }
+      const hit = await this.loadIcs(cal.url);
       if (hit.error) errors.push(`${cal.name}: ophalen mislukt (${hit.error})`);
       for (const e of hit.events) {
-        if (e.date < from || e.date > to) continue;
+        if (!e.date || e.date < from || e.date > to) continue;
         out.push({ id: `x-${cal.id}-${e.uid || e.start}`, cal: `extra:${cal.id}`, who: cal.who, source: cal.name, title: e.title, allDay: e.allDay, start: e.start, end: e.end, location: e.location, editable: false });
       }
     }));
+    return out;
+  }
+
+  // Overzicht per extra agenda (voor controle): aantal, eerste en laatste datum
+  async extraInfo() {
+    const out = [];
+    for (const cal of this.family.data.extraCals || []) {
+      const hit = await this.loadIcs(cal.url, true);
+      const dates = hit.events.map((e) => e.date).filter(Boolean).sort();
+      out.push({ id: cal.id, name: cal.name, who: cal.who, count: hit.events.length, first: dates[0] || null, last: dates[dates.length - 1] || null, error: hit.error });
+    }
     return out;
   }
 
