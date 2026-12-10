@@ -38,6 +38,10 @@ class MockHomey extends EventEmitter {
       d('c1', 'Screen Erker 1', 'sunshade', 'wk', { windowcoverings_state: 'idle' }),
       d('c2', 'Screen Erker 2', 'sunshade', 'wk', { windowcoverings_state: 'idle' }),
       d('c3', 'Screen Keuken', 'sunshade', 'kk', { windowcoverings_state: 'up' }),
+      d('s1', 'Sonos ARC Woonkamer', 'speaker', 'wk', { speaker_playing: true, speaker_track: 'Slow Dancing in a Burning Room', speaker_artist: 'John Mayer', speaker_album: 'Continuum', speaker_duration: 241, speaker_position: 35, speaker_shuffle: false, speaker_repeat: 'none', volume_set: 0.2, volume_mute: false, sonos_group: 'Woonkamer + Keuken', speaker_next: false, speaker_prev: false }),
+      d('s2', 'Sonos Keuken', 'speaker', 'kk', { speaker_playing: true, speaker_track: 'Slow Dancing in a Burning Room', speaker_artist: 'John Mayer', speaker_album: 'Continuum', speaker_duration: 241, speaker_position: 35, speaker_shuffle: false, speaker_repeat: 'none', volume_set: 0.11, volume_mute: false, sonos_group: 'Woonkamer + Keuken', speaker_next: false, speaker_prev: false }),
+      d('s3', 'Sonos Hobby kamer', 'speaker', 'zolder', { speaker_playing: false, speaker_track: 'Lavender', speaker_artist: null, speaker_album: null, speaker_duration: 154, speaker_position: 0, speaker_shuffle: false, speaker_repeat: 'none', volume_set: 0.28, volume_mute: false, sonos_group: 'Hobbyruimte', speaker_next: false, speaker_prev: false }),
+      d('s4', 'Sonos Draagbaar', 'speaker', 'kelder', { speaker_playing: false, speaker_track: null, speaker_artist: null, speaker_album: null, speaker_duration: null, speaker_position: 0, speaker_shuffle: false, speaker_repeat: 'none', volume_set: 0.1, volume_mute: false, sonos_group: 'Draagbaar', speaker_next: false, speaker_prev: false }),
     ];
     devs[2].meta.anker_battery_status.values = [{ id: 'standby', title: 'Inactief' }, { id: 'charging', title: 'Opladen' }];
     devs[2].meta.target_power_mode.values = [{ id: 'dynamic_pricing', title: 'Dynamic Tariff' }, { id: 'homey', title: 'Homey Control' }];
@@ -83,6 +87,46 @@ class MockHomey extends EventEmitter {
     await Promise.all(t.map((dv) => this.setCapability(dv.id, 'windowcoverings_state', state)));
     return { count: t.length, failed: 0 };
   }
+
+  isSpeaker(dv) { return !!dv && dv.class === 'speaker'; }
+
+  async musicSources() {
+    const fav = ['Radio 538', 'NPO Radio 2', 'Discover Weekly', 'Chill Mix', 'Kinderliedjes', 'Qmusic'];
+    const pl = ['Zondagochtend', 'Feestje', 'Klussen'];
+    return {
+      favorites: fav.map((name, i) => ({ id: `f${i}`, name, description: i < 2 || i === 5 ? 'Radio' : 'Spotify', image: null })),
+      playlists: pl.map((name, i) => ({ id: `p${i}`, name, description: 'Sonos-afspeellijst', image: null })),
+    };
+  }
+
+  async playSource(speakerId, kind, itemId) {
+    const sp = this.devices[speakerId];
+    if (!this.isSpeaker(sp)) throw httpError(404, 'Onbekende speaker');
+    const src = await this.musicSources();
+    const item = [...src.favorites, ...src.playlists].find((x) => x.id === itemId);
+    if (!item) throw httpError(404, 'Onbekend');
+    for (const dv of Object.values(this.devices).filter((x) => this.isSpeaker(x) && x.caps.sonos_group === sp.caps.sonos_group)) {
+      Object.assign(dv.caps, { speaker_playing: true, speaker_track: item.name, speaker_artist: item.description, speaker_album: null, speaker_position: 0 });
+      this.emit('device', dv);
+    }
+    this.emit('reload');
+  }
+
+  async groupSpeakers(leaderId) {
+    const leader = this.devices[leaderId];
+    const all = Object.values(this.devices).filter((x) => this.isSpeaker(x));
+    all.forEach((x) => { x.caps.sonos_group = `${leader.name.replace('Sonos ', '')} + ${all.length - 1}`; });
+    this.emit('reload');
+    return { count: all.length - 1, failed: 0 };
+  }
+
+  async ungroupSpeakers() {
+    Object.values(this.devices).filter((x) => this.isSpeaker(x)).forEach((x) => { x.caps.sonos_group = x.name.replace('Sonos ', ''); });
+    this.emit('reload');
+    return { count: 4, failed: 0 };
+  }
+
+  async albumArt() { throw httpError(404, 'Geen albumhoes'); }
 
   async hourlyToday(id) {
     const h = new Date().getHours();

@@ -118,6 +118,38 @@ app.get('/api/history/today', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// ---------- Muziek (Sonos via Homey) ----------
+app.get('/api/music/sources', wrap(async (req, res) => {
+  const speakerId = String(req.query.speaker || '');
+  if (!speakerId) return res.status(400).json({ error: 'speaker ontbreekt' });
+  res.json(await homey.musicSources(speakerId));
+}));
+
+app.post('/api/music/play', wrap(async (req, res) => {
+  const { speakerId, kind, itemId } = req.body || {};
+  if (typeof speakerId !== 'string' || itemId == null) return res.status(400).json({ error: 'speakerId en itemId zijn nodig' });
+  await homey.playSource(speakerId, kind, String(itemId));
+  res.json({ ok: true });
+}));
+
+app.post('/api/music/group', wrap(async (req, res) => {
+  const { leaderId, memberIds } = req.body || {};
+  if (typeof leaderId !== 'string') return res.status(400).json({ error: 'leaderId ontbreekt' });
+  if (memberIds != null && !Array.isArray(memberIds)) return res.status(400).json({ error: 'memberIds moet een lijst zijn' });
+  res.json(await homey.groupSpeakers(leaderId, memberIds || null));
+}));
+
+app.post('/api/music/ungroup', wrap(async (req, res) => {
+  const { ids } = req.body || {};
+  if (ids != null && !Array.isArray(ids)) return res.status(400).json({ error: 'ids moet een lijst zijn' });
+  res.json(await homey.ungroupSpeakers(ids || null));
+}));
+
+app.get('/api/art/:id', wrap(async (req, res) => {
+  const art = await homey.albumArt(req.params.id);
+  res.set('Content-Type', art.type).set('Cache-Control', 'private, max-age=86400').send(art.body);
+}));
+
 app.get('/api/settings', (req, res) => res.json(settings));
 app.put('/api/settings', (req, res) => {
   const next = { ...settings };

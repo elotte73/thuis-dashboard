@@ -1,11 +1,13 @@
-/* Thuis Dashboard – webapp (versie 1)
+/* Thuis Dashboard – webapp (versie 2: met muziek)
  * Haalt de toestand op van de server, luistert live mee via WebSocket en tekent de tabbladen.
  */
 (function () {
   'use strict';
 
   const S = { status: 'connecting', error: null, zones: {}, devices: {}, roles: {}, settings: { theme: 'light' }, history: null };
-  const ui = { tab: 'overzicht', expanded: {} };
+  const ui = { tab: 'overzicht', expanded: {}, srcTab: 'favorite', speaker: null, sliding: false, posAt: {} };
+  const M = { loading: false, error: null, favorites: null, playlists: null };
+  try { ui.speaker = localStorage.getItem('td-speaker'); } catch (e) { /* geen opslag */ }
 
   // ---------- hulpjes ----------
   const $ = (sel) => document.querySelector(sel);
@@ -51,7 +53,12 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'state') Object.assign(S, msg.state);
-      else if (msg.type === 'cap') { const d = S.devices[msg.id]; if (d) d.caps[msg.cap] = msg.value; }
+      else if (msg.type === 'cap') {
+        const d = S.devices[msg.id];
+        if (d) d.caps[msg.cap] = msg.value;
+        if (msg.cap === 'speaker_position' || msg.cap === 'speaker_playing' || msg.cap === 'speaker_track') markPos(msg.id);
+        if (msg.cap === 'speaker_position' && ui.tab !== 'overzicht') return; // alleen de voortgangsbalk, die loopt zelf
+      }
       else if (msg.type === 'device') { if (S.devices[msg.device.id]) Object.assign(S.devices[msg.device.id], msg.device); }
       else if (msg.type === 'status') { S.status = msg.status; S.error = msg.error; }
       else if (msg.type === 'settings') S.settings = msg.settings;
@@ -78,6 +85,8 @@
     renderStatus();
     if (ui.tab === 'overzicht') $('#tab-overzicht').innerHTML = overzicht();
     if (ui.tab === 'energie') $('#tab-energie').innerHTML = energie();
+    if (ui.tab === 'muziek' && !ui.sliding) $('#tab-muziek').innerHTML = muziek();
+    updateProgress();
   }
 
   function applyTheme() {
@@ -156,6 +165,7 @@
       </section>
       ${lampenCard('s7')}
       ${screensCard('s5')}
+      ${muziekStrip()}
     </div>`;
   }
 
@@ -327,6 +337,305 @@
     try { S.history = await api('GET', '/api/history/today'); schedule(); } catch (e) { /* stil */ }
   }
 
+
+  // ----- Muziek (Sonos via Homey) -----
+  const speakers = () => Object.values(S.devices)
+    .filter((d) => d.class === 'speaker' && 'speaker_playing' in d.caps)
+    .sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+  const shortName = (d) => d.name.replace(/^sonos\s+/i, '').replace(/^arc\s+/i, '');
+
+  function markPos(id) {
+    const d = S.devices[id];
+    if (d) ui.posAt[id] = { pos: Number(d.caps.speaker_position) || 0, at: Date.now() };
+  }
+
+  function livePos(d) {
+    if (!ui.posAt[d.id]) markPos(d.id);
+    const p = ui.posAt[d.id];
+    let pos = p ? p.pos : Number(d.caps.speaker_position) || 0;
+    if (p && d.caps.speaker_playing) pos += (Date.now() - p.at) / 1000;
+    const dur = Number(d.caps.speaker_duration) || 0;
+    return dur ? Math.min(pos, dur) : pos;
+  }
+
+  const mmss = (sec) => {
+    if (sec == null || !Number.isFinite(sec)) return '–';
+    const s = Math.max(0, Math.floor(sec));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  function groups() {
+    const map = new Map();
+    for (const d of speakers()) {
+      const key = d.caps.sonos_group || d.id;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(d);
+    }
+    return [...map.entries()].map(([name, list]) => ({ name, list }));
+  }
+
+  function selectedSpeaker() {
+    const list = speakers();
+    let d = list.find((x) => x.id === ui.speaker);
+    if (!d) d = list.find((x) => x.caps.speaker_playing) || list[0] || null;
+    return d;
+  }
+
+  function groupOf(d) {
+    return d ? speakers().filter((x) => (x.caps.sonos_group || x.id) === (d.caps.sonos_group || d.id)) : [];
+  }
+
+  const ICON = {
+    play: '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+    pause: '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>',
+    next: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 6.2v11.6a.8.8 0 0 0 1.2.7l8.6-5.8a.8.8 0 0 0 0-1.4L6.2 5.5A.8.8 0 0 0 5 6.2z"/><rect x="16.5" y="5.5" width="2.5" height="13" rx="1"/></svg>',
+    prev: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.2v11.6a.8.8 0 0 1-1.2.7l-8.6-5.8a.8.8 0 0 1 0-1.4l8.6-5.8a.8.8 0 0 1 1.2.7z"/><rect x="5" y="5.5" width="2.5" height="13" rx="1"/></svg>',
+    shuffle: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
+    repeat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+    vol: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+    mute: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m23 9-6 6M17 9l6 6"/></svg>',
+    note: '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  };
+
+  function artBox(d, cls) {
+    const url = d && d.art ? `/api/art/${encodeURIComponent(d.id)}?v=${encodeURIComponent(d.art)}` : null;
+    return `<div class="art ${cls}">${ICON.note}${url ? `<img class="art-img" src="${esc(url)}" alt="">` : ''}</div>`;
+  }
+
+  function trackLine(d) {
+    const parts = [d.caps.speaker_artist, d.caps.speaker_album].filter(Boolean);
+    return parts.join(' · ');
+  }
+
+  function muziekStrip() {
+    const list = speakers();
+    if (!list.length) return '';
+    const playing = groups().filter((g) => g.list.some((d) => d.caps.speaker_playing));
+    const items = playing.map((g) => {
+      const d = g.list[0];
+      return `<div class="np-mini">
+        ${artBox(d, 'art-s')}
+        <div class="np-mini-t"><strong>${esc(d.caps.speaker_track || 'Speelt')}</strong><span>${esc(trackLine(d) || g.list.map(shortName).join(', '))}</span><span class="muted">${esc(g.list.map(shortName).join(' + '))}</span></div>
+        <button type="button" class="tile-btn" data-act="sp-play" data-id="${esc(d.id)}" aria-label="Pauzeer ${esc(shortName(d))}">${ICON.pause}</button>
+      </div>`;
+    }).join('');
+    return `<section class="card s12">
+      <div class="card-head"><h2>Muziek</h2><button type="button" class="linkbtn" data-tab="muziek">Kies wat er speelt</button></div>
+      ${items ? `<div class="np-mini-list">${items}</div>` : '<p class="muted" style="margin:0">Er speelt nu niets.</p>'}
+    </section>`;
+  }
+
+  function muziek() {
+    const list = speakers();
+    if (!list.length) {
+      return `${offlineBanner()}<div class="card notice"><h2>Muziek</h2><p class="muted">Geen Sonos-speakers gevonden in Homey. Installeer de Sonos-app in Homey en voeg je speakers toe.</p></div>`;
+    }
+    const sel = selectedSpeaker();
+    if (!M.favorites && !M.loading && !M.error) loadSources();
+    const grp = groupOf(sel);
+    const playing = !!sel.caps.speaker_playing;
+    const dur = Number(sel.caps.speaker_duration) || 0;
+    const pos = livePos(sel);
+    const repeat = sel.caps.speaker_repeat || 'none';
+    const allGrouped = groups().length === 1 && list.length > 1;
+
+    const chips = groups().map((g) => {
+      const on = g.list.some((d) => d.id === sel.id);
+      const p = g.list.some((d) => d.caps.speaker_playing);
+      return `<button type="button" class="chip ${on ? 'on' : ''}" data-act="sp-select" data-id="${esc(g.list[0].id)}" aria-pressed="${on}">
+        ${p ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}${esc(g.list.map(shortName).join(' + '))}</button>`;
+    }).join('');
+
+    const nowPlaying = `<section class="card s8">
+      <div class="card-head"><h2>Nu speelt</h2><span>${esc(grp.map(shortName).join(' + '))}</span></div>
+      <div class="chips" role="group" aria-label="Kies speaker">${chips}</div>
+      <div class="np">
+        ${artBox(sel, 'art-l')}
+        <div class="np-body">
+          <div class="np-title">${esc(sel.caps.speaker_track || (playing ? 'Speelt' : 'Niets geselecteerd'))}</div>
+          <div class="np-sub">${esc(trackLine(sel) || ' ')}</div>
+          <div class="progress" aria-hidden="true"><div id="np-bar" style="width:${dur ? (pos / dur) * 100 : 0}%"></div></div>
+          <div class="np-times"><span id="np-pos">${mmss(pos)}</span><span>${dur ? mmss(dur) : ''}</span></div>
+          <div class="np-ctrl">
+            <button type="button" class="ctrl ${sel.caps.speaker_shuffle ? 'on' : ''}" data-act="sp-shuffle" data-id="${esc(sel.id)}" aria-pressed="${!!sel.caps.speaker_shuffle}" aria-label="Shuffle">${ICON.shuffle}</button>
+            <button type="button" class="ctrl" data-act="sp-prev" data-id="${esc(sel.id)}" aria-label="Vorige">${ICON.prev}</button>
+            <button type="button" class="ctrl big-play" data-act="sp-play" data-id="${esc(sel.id)}" aria-label="${playing ? 'Pauzeer' : 'Speel af'}">${playing ? ICON.pause : ICON.play}</button>
+            <button type="button" class="ctrl" data-act="sp-next" data-id="${esc(sel.id)}" aria-label="Volgende">${ICON.next}</button>
+            <button type="button" class="ctrl ${repeat !== 'none' ? 'on' : ''}" data-act="sp-repeat" data-id="${esc(sel.id)}" aria-label="Herhalen: ${repeat === 'track' ? 'nummer' : repeat === 'playlist' ? 'lijst' : 'uit'}">${ICON.repeat}${repeat === 'track' ? '<small>1</small>' : ''}</button>
+          </div>
+        </div>
+      </div>
+    </section>`;
+
+    const spRows = list.map((d) => {
+      const vol = Math.round((Number(d.caps.volume_set) || 0) * 100);
+      const muted = !!d.caps.volume_mute;
+      const inGroup = groupOf(d).length > 1;
+      return `<div class="sp-row ${d.id === sel.id ? 'sel' : ''}">
+        <div class="sp-head">
+          <button type="button" class="name" data-act="sp-select" data-id="${esc(d.id)}">
+            <strong>${esc(shortName(d))}</strong>
+            <span>${d.available ? (d.caps.speaker_playing ? 'Speelt' : 'Gepauzeerd') : 'Onbeschikbaar'}${inGroup ? ` · in groep ${esc(d.caps.sonos_group || '')}` : ''}</span>
+          </button>
+          ${inGroup ? `<button type="button" class="linkbtn" data-act="sp-leave" data-id="${esc(d.id)}">Los</button>` : ''}
+        </div>
+        <div class="vol">
+          <button type="button" class="ctrl sm ${muted ? 'on' : ''}" data-act="sp-mute" data-id="${esc(d.id)}" aria-pressed="${muted}" aria-label="${muted ? 'Geluid aan' : 'Dempen'} ${esc(shortName(d))}">${muted ? ICON.mute : ICON.vol}</button>
+          <input type="range" min="0" max="100" step="1" value="${vol}" data-vol="${esc(d.id)}" aria-label="Volume ${esc(shortName(d))}" ${d.available ? '' : 'disabled'}>
+          <span class="vol-val" id="vol-${esc(d.id)}">${vol}</span>
+        </div>
+      </div>`;
+    }).join('');
+
+    const spCard = `<section class="card s4 sp-card">
+      <div class="card-head"><h2>Speakers</h2><span>${list.length}</span></div>
+      <div class="rows">${spRows}</div>
+      <div class="actions2">
+        <button type="button" class="btn primary" data-act="sp-groupall" data-id="${esc(sel.id)}" ${allGrouped ? 'disabled' : ''}>Overal tegelijk</button>
+        <button type="button" class="btn" data-act="sp-ungroup" ${groups().length === list.length ? 'disabled' : ''}>Alles los</button>
+      </div>
+    </section>`;
+
+    const items = ui.srcTab === 'favorite' ? M.favorites : M.playlists;
+    let body;
+    if (M.loading && !items) body = '<p class="muted">Laden…</p>';
+    else if (M.error) body = `<p class="muted">${esc(M.error)}</p>`;
+    else if (!items || !items.length) {
+      body = ui.srcTab === 'favorite'
+        ? `<div class="empty"><strong>Nog geen Sonos-favorieten</strong><p class="muted">Open de Sonos-app, zoek een Spotify-playlist, album of radiozender en kies <em>Toevoegen aan Sonos-favorieten</em>. Druk daarna hier op Vernieuwen.</p></div>`
+        : `<div class="empty"><strong>Nog geen Sonos-afspeellijsten</strong><p class="muted">Afspeellijsten die je in de Sonos-app maakt, verschijnen hier. Spotify-playlists zet je het makkelijkst bij de favorieten.</p></div>`;
+    } else {
+      body = `<div class="src-grid">${items.map((it, i) => `
+        <button type="button" class="src" data-act="sp-source" data-kind="${ui.srcTab}" data-item="${esc(it.id)}">
+          <div class="src-art" style="--h:${(i * 47) % 360}">${it.image ? `<img class="art-img" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}<span>${esc((it.name || '?').charAt(0).toUpperCase())}</span></div>
+          <strong>${esc(it.name)}</strong>${it.description ? `<span>${esc(it.description)}</span>` : ''}
+        </button>`).join('')}</div>`;
+    }
+
+    const srcCard = `<section class="card s12">
+      <div class="card-head">
+        <h2>Kies wat er speelt</h2>
+        <div class="src-head">
+          <div class="seg" role="tablist">
+            <button type="button" role="tab" class="${ui.srcTab === 'favorite' ? 'on' : ''}" aria-selected="${ui.srcTab === 'favorite'}" data-act="src-tab" data-kind="favorite">Favorieten${M.favorites ? ` (${M.favorites.length})` : ''}</button>
+            <button type="button" role="tab" class="${ui.srcTab === 'playlist' ? 'on' : ''}" aria-selected="${ui.srcTab === 'playlist'}" data-act="src-tab" data-kind="playlist">Afspeellijsten${M.playlists ? ` (${M.playlists.length})` : ''}</button>
+          </div>
+          <button type="button" class="btn sm" data-act="src-refresh">${M.loading ? 'Laden…' : 'Vernieuwen'}</button>
+        </div>
+      </div>
+      <p class="muted" style="margin:0;font-size:13px">Speelt af op: <strong>${esc(grp.map(shortName).join(' + '))}</strong></p>
+      ${body}
+    </section>`;
+
+    return `${offlineBanner()}<div class="grid">${nowPlaying}${spCard}${srcCard}</div>`;
+  }
+
+  function updateProgress() {
+    if (ui.tab !== 'muziek') return;
+    const sel = selectedSpeaker();
+    const bar = document.getElementById('np-bar');
+    const lbl = document.getElementById('np-pos');
+    if (!sel || !bar || !lbl) return;
+    const dur = Number(sel.caps.speaker_duration) || 0;
+    const pos = livePos(sel);
+    bar.style.width = `${dur ? (pos / dur) * 100 : 0}%`;
+    lbl.textContent = mmss(pos);
+  }
+
+  async function loadSources() {
+    const sel = selectedSpeaker();
+    if (!sel || M.loading) return;
+    M.loading = true; M.error = null; schedule();
+    try {
+      const r = await api('GET', `/api/music/sources?speaker=${encodeURIComponent(sel.id)}`);
+      M.favorites = r.favorites; M.playlists = r.playlists;
+    } catch (e) {
+      M.error = e.message;
+    } finally {
+      M.loading = false; schedule();
+    }
+  }
+
+  async function setCap(id, capabilityId, value) {
+    return api('POST', `/api/devices/${encodeURIComponent(id)}/capability`, { capabilityId, value });
+  }
+
+  async function musicAction(act, el) {
+    const id = el.dataset.id;
+    const d = id ? S.devices[id] : null;
+    if (act === 'sp-select') {
+      ui.speaker = id;
+      try { localStorage.setItem('td-speaker', id); } catch (e) { /* geen opslag */ }
+      render();
+    } else if (act === 'sp-play') {
+      const next = !d.caps.speaker_playing;
+      groupOf(d).forEach((x) => { x.caps.speaker_playing = next; markPos(x.id); });
+      render();
+      await setCap(id, 'speaker_playing', next);
+    } else if (act === 'sp-next' || act === 'sp-prev') {
+      await setCap(id, act === 'sp-next' ? 'speaker_next' : 'speaker_prev', true);
+    } else if (act === 'sp-shuffle') {
+      d.caps.speaker_shuffle = !d.caps.speaker_shuffle; render();
+      await setCap(id, 'speaker_shuffle', d.caps.speaker_shuffle);
+    } else if (act === 'sp-repeat') {
+      const order = ['none', 'playlist', 'track'];
+      const next = order[(order.indexOf(d.caps.speaker_repeat || 'none') + 1) % order.length];
+      d.caps.speaker_repeat = next; render();
+      await setCap(id, 'speaker_repeat', next);
+    } else if (act === 'sp-mute') {
+      d.caps.volume_mute = !d.caps.volume_mute; render();
+      await setCap(id, 'volume_mute', d.caps.volume_mute);
+    } else if (act === 'sp-leave') {
+      const r = await api('POST', '/api/music/ungroup', { ids: [id] });
+      if (r.failed) toast('De speaker reageerde niet');
+      else toast(`${shortName(d)} speelt weer los`);
+    } else if (act === 'sp-groupall') {
+      const r = await api('POST', '/api/music/group', { leaderId: id });
+      toast(r.failed ? `${r.failed} van de ${r.count} speakers sloten niet aan` : `Alle speakers spelen mee met ${shortName(d)}`);
+    } else if (act === 'sp-ungroup') {
+      const r = await api('POST', '/api/music/ungroup', {});
+      toast(r.failed ? `${r.failed} speakers reageerden niet` : 'Alle speakers spelen weer los');
+    } else if (act === 'src-tab') {
+      ui.srcTab = el.dataset.kind; render();
+    } else if (act === 'src-refresh') {
+      M.favorites = null; M.playlists = null; loadSources();
+    } else if (act === 'sp-source') {
+      const sel = selectedSpeaker();
+      const list = el.dataset.kind === 'favorite' ? M.favorites : M.playlists;
+      const it = (list || []).find((x) => x.id === el.dataset.item);
+      el.classList.add('busy');
+      try {
+        await api('POST', '/api/music/play', { speakerId: sel.id, kind: el.dataset.kind, itemId: el.dataset.item });
+        toast(`${it ? it.name : 'Muziek'} speelt op ${groupOf(sel).map(shortName).join(' + ')}`);
+      } finally {
+        el.classList.remove('busy');
+      }
+    }
+  }
+
+  // Volumeschuif: tijdens het slepen niet hertekenen, bij loslaten versturen.
+  document.addEventListener('pointerdown', (ev) => { if (ev.target.matches('input[data-vol]')) ui.sliding = true; });
+  document.addEventListener('input', (ev) => {
+    const el = ev.target;
+    if (!el.matches('input[data-vol]')) return;
+    ui.sliding = true;
+    const lbl = document.getElementById(`vol-${el.dataset.vol}`);
+    if (lbl) lbl.textContent = el.value;
+  });
+  document.addEventListener('change', async (ev) => {
+    const el = ev.target;
+    if (!el.matches('input[data-vol]')) return;
+    ui.sliding = false;
+    const d = S.devices[el.dataset.vol];
+    const value = Math.round(Number(el.value)) / 100;
+    if (d) d.caps.volume_set = value;
+    try { await setCap(el.dataset.vol, 'volume_set', value); } catch (e) { toast(e.message); }
+    schedule();
+  });
+  document.addEventListener('pointerup', () => { if (ui.sliding) setTimeout(() => { ui.sliding = false; }, 300); });
+  // Kapotte albumhoes verbergen, het muzieknootje blijft dan zichtbaar.
+  document.addEventListener('error', (ev) => { if (ev.target.classList && ev.target.classList.contains('art-img')) ev.target.remove(); }, true);
+
   // ---------- klikken ----------
   document.addEventListener('click', async (ev) => {
     const el = ev.target.closest('[data-act], [data-tab], #themeBtn');
@@ -341,6 +650,7 @@
       });
       document.querySelectorAll('.tabpanel').forEach((p) => { p.hidden = p.id !== `tab-${ui.tab}`; });
       if (ui.tab === 'energie') loadHistory();
+      window.scrollTo(0, 0);
       render();
       return;
     }
@@ -355,7 +665,9 @@
 
     const act = el.dataset.act;
     try {
-      if (act === 'expand') {
+      if (act.startsWith('sp-') || act.startsWith('src-')) {
+        await musicAction(act, el);
+      } else if (act === 'expand') {
         ui.expanded[el.dataset.zone] = !ui.expanded[el.dataset.zone];
         render();
       } else if (act === 'toggle') {
@@ -404,6 +716,7 @@
   tick();
   setInterval(tick, 15000);
   setInterval(() => { if (ui.tab === 'energie') loadHistory(); }, 5 * 60 * 1000);
+  setInterval(updateProgress, 1000);
   api('GET', '/api/state').then((st) => { Object.assign(S, st); render(); }).catch(() => {});
   connect();
 })();

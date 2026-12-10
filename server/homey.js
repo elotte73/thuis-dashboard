@@ -12,8 +12,21 @@ const WRITABLE = new Set([
   'windowcoverings_state',
   'windowcoverings_set',
   'speaker_playing',
+  'speaker_next',
+  'speaker_prev',
+  'speaker_shuffle',
+  'speaker_repeat',
   'volume_set',
+  'volume_mute',
 ]);
+
+// Sonos-acties die Homey als Flow-kaartje aanbiedt (Sonos-app van Homey).
+const SONOS_CARDS = {
+  favorite: { card: 'cloud_play_sonos_favorite', arg: 'favorite' },
+  playlist: { card: 'cloud_play_sonos_playlist', arg: 'playlist' },
+  join: { card: 'cloud_join_household_player', arg: 'player' },
+  leave: { card: 'cloud_leave_current_group' },
+};
 
 class HomeyConnection extends EventEmitter {
   constructor({ address, token, log = console }) {
@@ -98,9 +111,9 @@ class HomeyConnection extends EventEmitter {
     if (!dev) return this.scheduleReload();
     const fresh = this.simplify(d);
     const changed = fresh.name !== dev.name || fresh.zone !== dev.zone || fresh.available !== dev.available ||
-      fresh.virtualClass !== dev.virtualClass;
+      fresh.virtualClass !== dev.virtualClass || fresh.art !== dev.art;
     if (changed) {
-      Object.assign(dev, { name: fresh.name, zone: fresh.zone, available: fresh.available, virtualClass: fresh.virtualClass });
+      Object.assign(dev, { name: fresh.name, zone: fresh.zone, available: fresh.available, virtualClass: fresh.virtualClass, art: fresh.art });
       this.emit('device', dev);
     }
   }
@@ -125,6 +138,7 @@ class HomeyConnection extends EventEmitter {
       virtualClass: d.virtualClass || null,
       zone: d.zone,
       available: d.available !== false,
+      art: artOf(d),
       caps,
       meta,
     };
@@ -179,6 +193,116 @@ class HomeyConnection extends EventEmitter {
     return chain;
   }
 
+  // ---------- Sonos via Homey ----------
+  isSpeaker(dev) {
+    return !!dev && dev.class === 'speaker' && 'speaker_playing' in dev.caps;
+  }
+
+  speaker(id) {
+    const dev = this.devices[id];
+    if (!this.isSpeaker(dev)) throw httpError(404, 'Onbekende speaker');
+    return dev;
+  }
+
+  // Rechtstreeks een pad van de Homey Web API aanroepen (voor Flow-kaartjes).
+  async raw(method, pathname, body) {
+    let res;
+    try {
+      res = await fetch(this.address + pathname, {
+        method,
+        headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (err) {
+      throw httpError(502, `Homey reageert niet (${err.message})`);
+    }
+    const text = await res.text();
+    let data;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+    if (!res.ok) {
+      const msg = (data && (data.error || data.message)) || res.statusText;
+      if (res.status === 401 || res.status === 403) {
+        throw httpError(403, `Homey weigert dit (${msg}). Geef de API-sleutel van het dashboard het recht "Flows starten".`);
+      }
+      throw httpError(502, `Homey: ${msg}`);
+    }
+    return data;
+  }
+
+  cardPath(deviceId, card) {
+    const uri = `homey:device:${deviceId}`;
+    return `/api/manager/flow/flowcardaction/${uri}/${uri}:${card}`;
+  }
+
+  async autocomplete(deviceId, kind, query = '') {
+    const { card, arg } = SONOS_CARDS[kind];
+    const items = await this.raw('GET', `${this.cardPath(deviceId, card)}/autocomplete?name=${arg}&query=${encodeURIComponent(query)}`);
+    return Array.isArray(items) ? items : [];
+  }
+
+  async runCard(deviceId, kind, argValue) {
+    const { card, arg } = SONOS_CARDS[kind];
+    const args = arg ? { [arg]: argValue } : {};
+    return this.raw('POST', `${this.cardPath(deviceId, card)}/run`, { args });
+  }
+
+  // Favorieten en afspeellijsten zijn voor het hele Sonos-huishouden gelijk.
+  async musicSources(speakerId) {
+    this.speaker(speakerId);
+    const [favorites, playlists] = await Promise.all([
+      this.autocomplete(speakerId, 'favorite'),
+      this.autocomplete(speakerId, 'playlist'),
+    ]);
+    this.sourceCache = { favorite: favorites, playlist: playlists };
+    const slim = (it, i) => ({
+      id: String(it.id ?? i),
+      name: it.name || 'Zonder naam',
+      description: it.description || '',
+      image: typeof it.image === 'string' && /^https?:\/\//.test(it.image) ? it.image : null,
+    });
+    return { favorites: favorites.map(slim), playlists: playlists.map(slim) };
+  }
+
+  async playSource(speakerId, kind, itemId) {
+    if (!['favorite', 'playlist'].includes(kind)) throw httpError(400, 'kind moet favorite of playlist zijn');
+    this.speaker(speakerId);
+    const find = () => ((this.sourceCache && this.sourceCache[kind]) || []).find((it, i) => String(it.id ?? i) === String(itemId));
+    let item = find();
+    if (!item) { await this.musicSources(speakerId); item = find(); }
+    if (!item) throw httpError(404, 'Deze favoriet of afspeellijst bestaat niet meer');
+    await this.runCard(speakerId, kind, item);
+  }
+
+  // Alle (of de gekozen) speakers laten aansluiten bij de groep van de leider.
+  async groupSpeakers(leaderId, memberIds) {
+    const leader = this.speaker(leaderId);
+    const members = (memberIds || Object.values(this.devices).filter((d) => this.isSpeaker(d)).map((d) => d.id))
+      .filter((id) => id !== leaderId);
+    const results = await Promise.allSettled(members.map((id) => {
+      this.speaker(id);
+      return this.runCard(id, 'join', { id: leader.id, name: leader.name });
+    }));
+    return { count: members.length, failed: results.filter((r) => r.status === 'rejected').length };
+  }
+
+  async ungroupSpeakers(ids) {
+    const targets = ids || Object.values(this.devices).filter((d) => this.isSpeaker(d)).map((d) => d.id);
+    const results = await Promise.allSettled(targets.map((id) => { this.speaker(id); return this.runCard(id, 'leave'); }));
+    return { count: targets.length, failed: results.filter((r) => r.status === 'rejected').length };
+  }
+
+  // Albumhoes van een speaker ophalen bij Homey (de browser heeft geen toegang tot Homey zelf).
+  async albumArt(deviceId) {
+    const dev = this.speaker(deviceId);
+    if (!dev.art) throw httpError(404, 'Geen albumhoes');
+    const url = /^https?:\/\//.test(dev.art) ? dev.art : this.address + dev.art;
+    if (!url.startsWith(this.address)) throw httpError(404, 'Geen albumhoes');
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw httpError(404, 'Geen albumhoes');
+    return { type: res.headers.get('content-type') || 'image/jpeg', body: Buffer.from(await res.arrayBuffer()) };
+  }
+
   // Uurgemiddelden van vandaag voor het vermogen van een apparaat (bijvoorbeeld de P1).
   // Homey bewaart het vermogen in de logboeken als "energy_power"; oudere apparaten als "measure_power".
   async hourlyToday(deviceId) {
@@ -207,6 +331,15 @@ class HomeyConnection extends EventEmitter {
     }
     return hours.map((h) => (h.n ? Math.round(h.sum / h.n) : null));
   }
+}
+
+function artOf(d) {
+  const images = Array.isArray(d.images) ? d.images : [];
+  for (const img of images) {
+    const o = img && img.imageObj;
+    if (o && o.url) return o.lastUpdated ? `${o.url}${o.url.includes('?') ? '&' : '?'}v=${encodeURIComponent(o.lastUpdated)}` : o.url;
+  }
+  return null;
 }
 
 function httpError(status, message) {
