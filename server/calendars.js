@@ -193,11 +193,17 @@ class Calendars {
     if (!url) { this.afval = { at: Date.now(), events: [], error: null, url }; return; }
     if (!force && this.afval.url === url && Date.now() - this.afval.at < 6 * 3600000) return;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { Accept: 'text/calendar' } });
+      const isWijzer = /mijnafvalwijzer\.nl\//i.test(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 (thuis-dashboard)' } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.text();
-      if (!/BEGIN:VCALENDAR/.test(body)) throw new Error('dit is geen agenda-bestand');
-      this.afval = { at: Date.now(), events: parseIcs(body), error: null, url };
+      let events;
+      if (/BEGIN:VCALENDAR/.test(body)) events = parseIcs(body);
+      else if (isWijzer) {
+        events = parseAfvalwijzer(body);
+        if (!events.length) throw new Error('geen ophaaldagen gevonden op de Afvalwijzer-pagina');
+      } else throw new Error('dit is geen agenda-bestand of Afvalwijzer-pagina');
+      this.afval = { at: Date.now(), events, error: null, url };
     } catch (err) {
       this.afval = { at: Date.now(), events: this.afval.events || [], error: `ophalen mislukt (${err.message})`, url };
     }
@@ -282,6 +288,41 @@ function icsTime(name, params, value) {
 }
 const icsText = (v) => v.replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\n/gi, ' ').replace(/\\\\/g, '\\').trim();
 
+// Mijn Afvalwijzer-pagina (mijnafvalwijzer.nl/nl/POSTCODE/HUISNUMMER/) uitlezen.
+// De pagina noemt alleen "maandag 14 december"; het jaar kiezen we aan de hand van de weekdag.
+const NL_MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+const NL_DAYS = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
+const AFVAL_NAMES = { gft: 'GFT', pmd: 'Plastic, blik en pakken', restafval: 'Restafval', papier: 'Papier', kerstbomen: 'Kerstbomen', textiel: 'Textiel', kca: 'Klein chemisch afval', grofvuil: 'Grofvuil' };
+function parseAfvalwijzer(html, now = new Date()) {
+  const re = /<a[^>]*class="[^"]*wasteInfoIcon[^"]*"[^>]*?(?:title="([^"]*)")?[^>]*>\s*<p[^>]*class="([^"\s]+)[^"]*"[^>]*>\s*<span[^>]*class="[^"]*span-line-break[^"]*"[^>]*>([^<]+)<\/span>/gi;
+  const seen = new Set();
+  const out = [];
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  let m;
+  while ((m = re.exec(html))) {
+    const [, title, cls, when] = m;
+    const w = /^\s*(\p{L}+)\s+(\d{1,2})\s+(\p{L}+)/u.exec(when.toLowerCase());
+    if (!w) continue;
+    const wd = NL_DAYS.indexOf(w[1]); const day = +w[2]; const mon = NL_MONTHS.indexOf(w[3]);
+    if (mon < 0) continue;
+    let best = null;
+    for (const y of [now.getUTCFullYear() - 1, now.getUTCFullYear(), now.getUTCFullYear() + 1]) {
+      const t = Date.UTC(y, mon, day);
+      if (new Date(t).getUTCDate() !== day) continue;
+      if (wd >= 0 && new Date(t).getUTCDay() !== wd) continue;
+      if (!best || Math.abs(t - today) < Math.abs(best - today)) best = t;
+    }
+    if (best === null) continue;
+    const date = new Date(best).toISOString().slice(0, 10);
+    const name = AFVAL_NAMES[cls.toLowerCase()] || (title || cls).replace(/&amp;/g, '&').trim();
+    const key = `${date}|${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ date, title: name, allDay: true, start: date, end: date, location: '', uid: key });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 // Eenvoudige iCal-lezer: losse afspraken met datum of tijd, titel en locatie
 function parseIcs(body) {
   const lines = body.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
@@ -312,4 +353,4 @@ function parseIcs(body) {
   return out;
 }
 
-module.exports = { Calendars, parseIcs };
+module.exports = { Calendars, parseIcs, parseAfvalwijzer };
