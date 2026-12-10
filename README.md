@@ -78,7 +78,7 @@ De koppeling wordt alleen op de NAS bewaard (`data/spotify.json`). **Ontkoppelen
 | "Homey offline" | Klopt `HOMEY_ADDRESS` (`http://192.168.20.10`) en de sleutel? Kijk bij Container Manager → Container → `thuis-dashboard` → **Logboek**. |
 | Een tegel kiest het verkeerde apparaat | Vul de optionele regels `P1_DEVICE`, `SOLAR_DEVICE`, `BATTERY_DEVICE` of `THERMOSTAT_DEVICE` in met de exacte naam uit Homey. |
 | Lampen ontbreken bij Lampen | Zet in Homey bij het apparaat **Aangesloten** op **Lamp**. Alleen lampen worden meegenomen. |
-| Licht/donker wordt na een herstart vergeten | De map `data` is niet schrijfbaar. Geef die map in File Station lees- en schrijfrechten. |
+| Licht/donker of de Spotify-koppeling is na een herstart weg | De map `data` is niet schrijfbaar voor de container. File Station → `docker/thuis-dashboard/data` → rechtermuisknop **Eigenschappen** → **Machtigingen** → **Maken** → gebruiker **Everyone** → vink **Lezen** en **Schrijven** aan → **Gereed** → **Opslaan**. Daarna **Actie → Bouwen**. |
 | Geen grafiek per uur | De sleutel mist **Logs weergeven**. Maak een nieuwe sleutel met dat recht. |
 | Bij Muziek staat "Homey weigert dit" | De sleutel mist **Flows weergeven** en **Flows starten**. Maak een nieuwe sleutel met die rechten erbij en zet hem in het project. |
 | Geen favorieten bij Muziek | Voeg in de Sonos-app favorieten toe en druk op **Vernieuwen**. |

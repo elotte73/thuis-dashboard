@@ -636,7 +636,7 @@
         <p class="muted">Maak op developer.spotify.com een app aan (met je Premium-account), voeg als Redirect URI <code>${esc(st.redirectUri || 'http://127.0.0.1:8090/callback')}</code> toe en zet de Client ID in het project als <code>SPOTIFY_CLIENT_ID</code>. Zie de README.</p></div>`;
     }
     if (!st.connected) {
-      return `<div class="empty connect">
+      return `${S.dataWritable === false ? `<p class="err">De map <code>data</code> op de NAS is niet schrijfbaar, daardoor moet je na elke herstart opnieuw koppelen. Geef die map eerst schrijfrechten (zie README).</p>` : ''}<div class="empty connect">
         <strong>Koppel je Spotify-account</strong>
         <ol class="steps">
           <li>Klik op <em>Inloggen bij Spotify</em> en geef toestemming.</li>
@@ -655,6 +655,7 @@
     }
 
     const sonosOk = S.sonos && S.sonos.status === 'online';
+    const dataWarn = S.dataWritable === false ? `<p class="err">Let op: het dashboard kan niet schrijven in de map <code>data</code> op de NAS. Na een herstart of update ben je de Spotify-koppeling kwijt. Geef die map schrijfrechten (zie README, Problemen oplossen).</p>` : '';
     const warn = sonosOk ? '' : `<p class="err">Afspelen kan nu niet: het dashboard bereikt de Sonos-speakers niet rechtstreeks${S.sonos && S.sonos.error ? ` (${esc(S.sonos.error)})` : ''}.</p>`;
     const search = `<form class="search" data-form="sp-search" role="search">
         <span class="search-ico">${ICON_SEARCH}</span>
@@ -666,7 +667,7 @@
     if (ui.detail) body = spDetail();
     else if (ui.q.trim()) body = spResults();
     else body = spHome();
-    return `${warn}${search}${body}${foot}`;
+    return `${dataWarn}${warn}${search}${body}${foot}`;
   }
 
   function tile(it) {
