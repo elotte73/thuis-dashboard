@@ -240,7 +240,11 @@ class MockCalendars {
     add(2, '09:00', 'Voetbal', 'joost', 90); add(2, '14:00', 'Verjaardag oma', 'samen', 180);
     add(3, null, 'Papier', 'afval'); add(4, '18:30', 'Sportschool', 'erik', 90); add(5, '10:00', 'Kapper', 'pauline', 45);
     ev.push(...this.extra.filter((e) => e.start.slice(0, 10) >= from && e.start.slice(0, 10) <= to));
-    return { events: ev.sort((a, b) => String(a.start).localeCompare(String(b.start))), errors: [] };
+    // Extra iCal-agenda's gaan ook in de testversie echt via de link
+    const errors = [];
+    ev.push(...await require('./calendars').Calendars.prototype.extraEvents.call(this, from, to, errors));
+    const key = (e) => (e.allDay ? `${e.start}T00:00:00.000Z` : new Date(e.start).toISOString());
+    return { events: ev.sort((a, b) => key(a).localeCompare(key(b))), errors };
   }
   async createEvent(b) {
     const start = b.from ? `${b.date}T${b.from}:00+01:00` : b.date;
@@ -248,7 +252,7 @@ class MockCalendars {
     return { id: 'x' };
   }
   async deleteEvent(who, id) { this.extra = this.extra.filter((e) => e.id !== id); }
-  async check() { return { erik: { ok: true, message: 'Gekoppeld' }, pauline: { ok: true, message: 'Gekoppeld' }, samen: { ok: true, message: 'Gekoppeld' }, joost: { ok: true, message: 'Gekoppeld' }, afval: { ok: false, message: 'Niet ingevuld' } }; }
+  async check() { return { erik: { ok: true, message: 'Gekoppeld' }, pauline: { ok: true, message: 'Gekoppeld' }, samen: { ok: true, message: 'Gekoppeld' }, joost: { ok: true, message: 'Gekoppeld' }, afval: { ok: false, message: 'Niet ingevuld' }, ...Object.fromEntries((this.family.data.extraCals || []).map((x) => [`extra:${x.id}`, { ok: true, message: '2 afspraken gevonden' }])) }; }
 }
 
 module.exports = { MockHomey, MockSonos, MockSpotify, MockCalendars };

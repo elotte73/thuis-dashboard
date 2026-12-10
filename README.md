@@ -78,7 +78,8 @@ De koppeling wordt alleen op de NAS bewaard (in het volume `dashboard-data`, bes
 1. Maak in Google Cloud (console.cloud.google.com) een project, zet de **Google Calendar API** aan en maak een **serviceaccount** met een **JSON-sleutel**.
 2. Deel elke agenda (Erik, Pauline, Erik en Pauline, Joost) vanuit het eigen account met het e-mailadres van het serviceaccount, met **Wijzigingen aanbrengen in afspraken**.
 3. In het dashboard: **Gezin → tandwiel → Agenda's**. Kies het JSON-bestand, vul de agenda-ID's in (voor een hoofdagenda het Gmail-adres) en de iCal-link van de afvalkalender. Klik **Controleren** en **Opslaan**.
-4. Stel bij **Pincode** een pincode in, zodat alleen ouders instellingen, nieuwe items en goedkeuren kunnen doen.
+4. Agenda's zonder Google-account erachter (bijvoorbeeld de AZ-wedstrijden) voeg je toe bij **Extra agenda's** met hun iCal-link. Ze krijgen de kleur van de persoon bij wie ze horen.
+5. Stel bij **Pincode** een pincode in, zodat alleen ouders instellingen, nieuwe items en goedkeuren kunnen doen.
 
 De sleutel staat alleen in de opslag van de container op de NAS (`google-key.json`) en komt niet in de browser.
 

@@ -149,7 +149,7 @@
     return `<div class="gz-ev"><span class="gz-bar" style="background:${esc(p.color)}"></span>
       <span class="gz-time">${e.allDay ? (e.who === 'afval' ? icon('trash', 16) : 'Hele dag') : esc(timeOf(e.start))}</span>
       <span class="gz-evt">${esc(e.title)}${e.location ? ` <span class="muted">· ${esc(e.location)}</span>` : ''}</span>
-      <span class="muted gz-who">${esc(p.name)}</span></div>`;
+      <span class="muted gz-who">${esc(e.source ? `${e.source} · ${p.name}` : p.name)}</span></div>`;
   }
 
   function agendaCard(span, filterWho, days, title = 'Agenda') {
@@ -500,6 +500,12 @@
           ${Object.keys(names).map((k) => `<label class="gz-f row"><span><i class="gz-dot" style="background:${esc(prof(k).color)}"></i>${names[k]}</span><input id="st-cal-${k}" class="field" value="${esc(G.form.cal ? G.form.cal[k] : s.calendars[k])}" placeholder="naam@gmail.com">${chk[k] ? `<em class="${chk[k].ok ? 'ok' : 'bad'}">${esc(chk[k].message)}</em>` : ''}</label>`).join('')}</div>
         <div class="gz-step-box"><b>3. Afvalkalender</b><span class="muted gz-small">De iCal-link (webcal:// of https://) van jullie gemeente of afvalinzamelaar.</span>
           <label class="gz-f row"><span><i class="gz-dot" style="background:#6B7280"></i>Afval</span><input id="st-afval" class="field" value="${esc(G.form.afval !== undefined ? G.form.afval : s.afvalUrl)}" placeholder="https://…">${chk.afval ? `<em class="${chk.afval.ok ? 'ok' : 'bad'}">${esc(chk.afval.message)}</em>` : ''}</label></div>
+        <div class="gz-step-box"><b>4. Extra agenda's</b><span class="muted gz-small">Bijvoorbeeld de AZ-wedstrijden. Plak de iCal-link (webcal:// of https://) en kies bij wie hij hoort; de afspraken krijgen dan diens kleur.</span>
+          ${(s.extraCals || []).map((x) => `<div class="gz-set"><span><b><i class="gz-dot" style="background:${esc(prof(x.who).color)}"></i> ${esc(x.name)} · ${esc(prof(x.who).name)}</b><small class="muted">${esc(x.url.length > 60 ? `${x.url.slice(0, 60)}…` : x.url)}</small>${chk[`extra:${x.id}`] ? `<small class="${chk[`extra:${x.id}`].ok ? 'ok' : 'bad'}">${esc(chk[`extra:${x.id}`].message)}</small>` : ''}</span>
+            <button type="button" class="btn" data-gz="st-x-del" data-id="${esc(x.id)}">Verwijderen</button></div>`).join('')}
+          <div class="gz-xadd"><input id="st-x-name" class="field" placeholder="Naam, bijv. AZ" maxlength="40" value="${esc(G.form.xname || '')}"><input id="st-x-url" class="field" placeholder="webcal://… of https://…" value="${esc(G.form.xurl || '')}"></div>
+          <div class="gz-chips">${[...G.fam.profiles, EXTRA.samen].map((p) => `<button type="button" class="gz-person ${(G.form.xwho || 'erik') === p.id ? 'on' : ''}" style="--c:${esc(p.color)}" data-gz="st-x-who" data-v="${esc(p.id)}">${avatar(p, 26)}${esc(p.name)}</button>`).join('')}
+            <button type="button" class="btn primary" data-gz="st-x-add">Toevoegen</button></div></div>
         <div class="gz-foot"><button type="button" class="btn" data-gz="st-check">${G.busy ? 'Controleren…' : 'Controleren'}</button><button type="button" class="btn primary" data-gz="st-save-cal">Opslaan</button></div>`;
     } else if (sec === 'punten') {
       body = `<div class="gz-set"><span><b>Goedkeuren door ouder</b><small class="muted">Punten van Joost pas bijschrijven na goedkeuring</small></span>
@@ -603,6 +609,26 @@
         renderModal();
         load();
       } else if (a === 'st-save-cal') { await saveCalendars(true); }
+      else if (a === 'st-x-who') { keepCalInputs(); G.form.xwho = el.dataset.v; renderModal(); }
+      else if (a === 'st-x-add') {
+        keepCalInputs();
+        const name = G.form.xname || '';
+        const url = G.form.xurl || '';
+        if (!url) { G.formError = 'Plak eerst de iCal-link.'; renderModal(); return; }
+        const list = [...(G.fam.settings.extraCals || []), { name: name || 'Agenda', url, who: G.form.xwho || 'erik' }];
+        await api('PUT', '/api/family/settings', { extraCals: list });
+        G.formError = ''; G.form.xname = ''; G.form.xurl = '';
+        toast(`${name || 'Agenda'} toegevoegd`);
+        await load();
+        G.check = await api('GET', '/api/family/calendars/check').catch(() => G.check);
+        renderModal();
+      } else if (a === 'st-x-del') {
+        keepCalInputs();
+        const list = (G.fam.settings.extraCals || []).filter((x) => x.id !== id);
+        await api('PUT', '/api/family/settings', { extraCals: list });
+        await load();
+        renderModal();
+      }
       else if (a === 'st-approve') { await api('PUT', '/api/family/settings', { approve: !G.fam.settings.approve }); }
       else if (a === 'st-redeem') { await api('POST', `/api/family/goals/${encodeURIComponent(id)}/redeem`); toast('Ingewisseld!'); }
       else if (a === 'st-del') {
@@ -648,6 +674,17 @@
     } catch (e) {
       G.pinError = e.message; G.form.pin = ''; renderModal();
     }
+  }
+
+  // Ingetypte waarden bewaren als het venster opnieuw getekend wordt
+  function keepCalInputs() {
+    const cal = {};
+    for (const k of ['erik', 'pauline', 'samen', 'joost']) { const el = document.getElementById(`st-cal-${k}`); if (el) cal[k] = el.value.trim(); }
+    if (Object.keys(cal).length) G.form.cal = cal;
+    const val = (i) => { const el = document.getElementById(i); return el ? el.value.trim() : undefined; };
+    if (val('st-afval') !== undefined) G.form.afval = val('st-afval');
+    if (val('st-x-name') !== undefined) G.form.xname = val('st-x-name');
+    if (val('st-x-url') !== undefined) G.form.xurl = val('st-x-url');
   }
 
   async function saveCalendars(close) {

@@ -120,10 +120,13 @@ class Calendars {
     }));
     const afval = await this.afvalEvents(from, to);
     out.push(...afval);
+    const extra = await this.extraEvents(from, to, errors);
+    out.push(...extra);
     // Afspraken die in meerdere gedeelde agenda's staan maar één keer tonen
     const seen = new Set();
     const uniq = out.filter((e) => { const k = `${e.title}|${e.start}`; if (seen.has(k)) return false; seen.add(k); return true; });
-    uniq.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    const key = (e) => (e.allDay ? `${e.start}T00:00:00.000Z` : new Date(e.start).toISOString());
+    uniq.sort((a, b) => key(a).localeCompare(key(b)));
     if (this.afval.error) errors.push(`afvalkalender: ${this.afval.error}`);
     return { events: uniq, errors };
   }
@@ -174,6 +177,15 @@ class Calendars {
         out[who] = { ok: true, message: 'Gekoppeld' };
       } catch (err) { out[who] = { ok: false, message: err.message }; }
     }
+    for (const cal of this.family.data.extraCals || []) {
+      try {
+        const res = await fetch(cal.url, { signal: AbortSignal.timeout(15000) });
+        const body = res.ok ? await res.text() : '';
+        const n = /BEGIN:VCALENDAR/.test(body) ? parseIcs(body).length : -1;
+        out[`extra:${cal.id}`] = n >= 0 ? { ok: true, message: `${n} afspraken gevonden` } : { ok: false, message: `Geen agenda op deze link (HTTP ${res.status})` };
+      } catch (err) { out[`extra:${cal.id}`] = { ok: false, message: err.message }; }
+      if (this.icsCache) this.icsCache.delete(cal.url);
+    }
     if (this.family.data.afvalUrl) {
       await this.loadAfval(true);
       out.afval = this.afval.error ? { ok: false, message: this.afval.error } : { ok: true, message: `${this.afval.events.length} ophaaldagen gevonden` };
@@ -197,6 +209,34 @@ class Calendars {
     }
   }
 
+  // ---------- extra agenda's via iCal (bijvoorbeeld AZ-wedstrijden) ----------
+  async extraEvents(from, to, errors) {
+    const list = this.family.data.extraCals || [];
+    this.icsCache = this.icsCache || new Map();
+    const out = [];
+    await Promise.all(list.map(async (cal) => {
+      let hit = this.icsCache.get(cal.url);
+      if (!hit || Date.now() - hit.at > 60 * 60000) {
+        try {
+          const res = await fetch(cal.url, { signal: AbortSignal.timeout(15000), headers: { Accept: 'text/calendar' } });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const body = await res.text();
+          if (!/BEGIN:VCALENDAR/.test(body)) throw new Error('dit is geen agenda-bestand');
+          hit = { at: Date.now(), events: parseIcs(body), error: null };
+        } catch (err) {
+          hit = { at: Date.now(), events: (hit && hit.events) || [], error: err.message };
+        }
+        this.icsCache.set(cal.url, hit);
+      }
+      if (hit.error) errors.push(`${cal.name}: ophalen mislukt (${hit.error})`);
+      for (const e of hit.events) {
+        if (e.date < from || e.date > to) continue;
+        out.push({ id: `x-${cal.id}-${e.uid || e.start}`, cal: `extra:${cal.id}`, who: cal.who, source: cal.name, title: e.title, allDay: e.allDay, start: e.start, end: e.end, location: e.location, editable: false });
+      }
+    }));
+    return out;
+  }
+
   async afvalEvents(from, to) {
     await this.loadAfval();
     return this.afval.events
@@ -210,7 +250,30 @@ function addHour(hm) {
   return `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-// Eenvoudige iCal-lezer: losse afspraken met datum en titel (genoeg voor afvalkalenders)
+// Tijd in Europe/Amsterdam (of andere lokale tijd zonder zone) omrekenen naar een ISO-tijd
+function tzOffsetMs(ms, tz = TZ) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second);
+  return asUtc - ms;
+}
+function localToIso(y, mo, d, h, mi, s) {
+  const guess = Date.UTC(y, mo - 1, d, h, mi, s);
+  return new Date(guess - tzOffsetMs(guess)).toISOString();
+}
+function icsTime(name, params, value) {
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(value.trim());
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s, z] = m;
+  const date = `${y}-${mo}-${d}`;
+  if (h === undefined || /VALUE=DATE(?!-)/i.test(params)) return { date, allDay: true, iso: date };
+  const iso = z ? new Date(Date.UTC(+y, +mo - 1, +d, +h, +mi, +(s || 0))).toISOString() : localToIso(+y, +mo, +d, +h, +mi, +(s || 0));
+  const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+  return { date: localDate, allDay: false, iso };
+}
+const icsText = (v) => v.replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\n/gi, ' ').replace(/\\\\/g, '\\').trim();
+
+// Eenvoudige iCal-lezer: losse afspraken met datum of tijd, titel en locatie
 function parseIcs(body) {
   const lines = body.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
   const out = [];
@@ -218,18 +281,23 @@ function parseIcs(body) {
   for (const line of lines) {
     if (line === 'BEGIN:VEVENT') cur = {};
     else if (line === 'END:VEVENT') {
-      if (cur && cur.date && cur.title) out.push(cur);
+      if (cur && cur.start && cur.title && cur.status !== 'CANCELLED') {
+        out.push({ date: cur.start.date, title: cur.title, allDay: cur.start.allDay, start: cur.start.iso, end: cur.end ? cur.end.iso : cur.start.iso, location: cur.location || '', uid: cur.uid || '' });
+      }
       cur = null;
     } else if (cur) {
       const idx = line.indexOf(':');
       if (idx < 0) continue;
-      const name = line.slice(0, idx).split(';')[0].toUpperCase();
+      const head = line.slice(0, idx);
+      const name = head.split(';')[0].toUpperCase();
+      const params = head.slice(name.length);
       const value = line.slice(idx + 1);
-      if (name === 'SUMMARY') cur.title = value.replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\n/gi, ' ').trim();
-      if (name === 'DTSTART') {
-        const m = /^(\d{4})(\d{2})(\d{2})/.exec(value);
-        if (m) cur.date = `${m[1]}-${m[2]}-${m[3]}`;
-      }
+      if (name === 'SUMMARY') cur.title = icsText(value);
+      else if (name === 'LOCATION') cur.location = icsText(value);
+      else if (name === 'UID') cur.uid = value.trim();
+      else if (name === 'STATUS') cur.status = value.trim().toUpperCase();
+      else if (name === 'DTSTART') cur.start = icsTime(name, params, value);
+      else if (name === 'DTEND') cur.end = icsTime(name, params, value);
     }
   }
   return out;

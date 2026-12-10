@@ -38,6 +38,7 @@ function defaults() {
     ],
     calendars: { erik: '', pauline: '', samen: '', joost: '' },
     afvalUrl: '',
+    extraCals: [],
     tasks: [
       { id: 't-bed', title: 'Bed opmaken', who: 'joost', icon: 'bed', points: 2, days: [0, 1, 2, 3, 4, 5, 6] },
       { id: 't-tafel', title: 'Tafel dekken', who: 'joost', icon: 'plate', points: 3, days: [0, 1, 2, 3, 4, 5, 6] },
@@ -215,6 +216,7 @@ class FamilyStore extends EventEmitter {
         pinSet: this.pinSet(),
         calendars: this.data.calendars,
         afvalUrl: this.data.afvalUrl,
+        extraCals: this.data.extraCals || [],
         keyUploaded,
       },
     };
@@ -452,6 +454,15 @@ class FamilyStore extends EventEmitter {
       const u = text(b.afvalUrl, 500).replace(/^webcal:/i, 'https:');
       if (u && !/^https?:\/\//i.test(u)) throw httpError(400, 'De afvalkalender moet een http(s)- of webcal-link zijn');
       this.data.afvalUrl = u;
+    }
+    if (Array.isArray(b.extraCals)) {
+      const known = new Set(this.data.profiles.map((p) => p.id).concat('samen'));
+      this.data.extraCals = b.extraCals.slice(0, 10).map((x) => {
+        const url = text(x.url, 500).replace(/^webcal:/i, 'https:');
+        if (!/^https?:\/\//i.test(url)) throw httpError(400, `De link van "${text(x.name, 40) || 'agenda'}" moet beginnen met https:// of webcal://`);
+        if (!known.has(x.who)) throw httpError(400, 'Kies bij wie de agenda hoort');
+        return { id: text(x.id, 20) || uid(), name: text(x.name, 40) || 'Agenda', url, who: x.who };
+      });
     }
     if (b.newPin !== undefined) {
       if (b.newPin === '' || b.newPin === null) this.data.settings.pinHash = null;
