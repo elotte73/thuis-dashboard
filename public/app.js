@@ -418,7 +418,9 @@
   };
 
   function artBox(d, cls) {
-    const url = d && d.art ? `/api/art/${encodeURIComponent(d.id)}?v=${encodeURIComponent(d.art)}` : null;
+    // De sleutel verandert per nummer, zodat de browser bij elk nieuw nummer de nieuwe hoes ophaalt.
+    const key = d ? [d.caps.speaker_track, d.caps.speaker_artist, d.caps.speaker_album, d.art].map((x) => x || '').join('|') : '';
+    const url = d && (d.art || d.caps.speaker_track) ? `/api/art/${encodeURIComponent(d.id)}?k=${encodeURIComponent(key)}` : null;
     return `<div class="art ${cls}">${ICON.note}${url ? `<img class="art-img" src="${esc(url)}" alt="">` : ''}</div>`;
   }
 

@@ -293,14 +293,30 @@ class HomeyConnection extends EventEmitter {
   }
 
   // Albumhoes van een speaker ophalen bij Homey (de browser heeft geen toegang tot Homey zelf).
+  // De Sonos-app maakt na een herstart nieuwe afbeeldingen aan en ververst ze per nummer,
+  // dus we vragen elke keer het actuele apparaat op in plaats van een bewaard adres te gebruiken.
   async albumArt(deviceId) {
     const dev = this.speaker(deviceId);
-    if (!dev.art) throw httpError(404, 'Geen albumhoes');
-    const url = /^https?:\/\//.test(dev.art) ? dev.art : this.address + dev.art;
+    let art = null;
+    try {
+      art = artOf(await this.api.devices.getDevice({ id: deviceId }));
+    } catch (err) {
+      art = dev.art;
+    }
+    if (art) dev.art = art;
+    if (!art) throw httpError(404, 'Geen albumhoes');
+    const url = /^https?:\/\//.test(art) ? art : this.address + art;
     if (!url.startsWith(this.address)) throw httpError(404, 'Geen albumhoes');
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(10000) });
+    let res;
+    try {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(8000) });
+    } catch (err) {
+      throw httpError(404, 'Albumhoes niet beschikbaar');
+    }
     if (!res.ok) throw httpError(404, 'Geen albumhoes');
-    return { type: res.headers.get('content-type') || 'image/jpeg', body: Buffer.from(await res.arrayBuffer()) };
+    const type = res.headers.get('content-type') || 'image/jpeg';
+    if (!type.startsWith('image/')) throw httpError(404, 'Geen albumhoes');
+    return { type, body: Buffer.from(await res.arrayBuffer()) };
   }
 
   // Uurgemiddelden van vandaag voor het vermogen van een apparaat (bijvoorbeeld de P1).
