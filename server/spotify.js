@@ -179,7 +179,10 @@ class SpotifyClient {
         throw httpError(429, 'Spotify vraagt even te wachten. Probeer het zo opnieuw.');
       }
       if (res.status === 403) {
-        throw httpError(403, 'Spotify weigert dit. Mogelijke oorzaken: de eigenaar van de Spotify-app heeft geen Premium, je account staat niet bij User Management van de app, of er ontbreekt een recht (koppel dan opnieuw).');
+        this.log.warn(`[spotify] 403 op ${pathname.split('?')[0]}: ${msg || 'geen uitleg'}`);
+        const err = httpError(403, `Spotify weigert dit${msg ? ` ("${msg}")` : ''}. Mogelijke oorzaken: de eigenaar van de Spotify-app heeft geen Premium, je account staat niet bij User Management van de app, of er ontbreekt een recht (koppel dan opnieuw).`);
+        err.spotifyMessage = msg || '';
+        throw err;
       }
       if (res.status === 404) throw httpError(404, 'Niet gevonden bij Spotify');
       throw httpError(502, `Spotify: ${msg || res.status}`);
@@ -219,7 +222,15 @@ class SpotifyClient {
     const query = String(q || '').trim().slice(0, 100);
     if (!query) return { tracks: [], albums: [], artists: [], playlists: [] };
     const params = new URLSearchParams({ q: query, type: 'track,album,artist,playlist', limit: '10', market: 'from_token' });
-    const r = await this.get(`/search?${params}`, { cacheMs: 5 * 60000 });
+    let r;
+    try {
+      r = await this.get(`/search?${params}`, { cacheMs: 5 * 60000 });
+    } catch (err) {
+      if (err.status !== 403) throw err;
+      // Nog een keer zonder landfilter; dat wordt bij sommige accounts geweigerd.
+      params.delete('market');
+      r = await this.get(`/search?${params}`, { cacheMs: 5 * 60000 });
+    }
     const list = (x, fn) => ((x && x.items) || []).map(fn).filter(Boolean);
     return {
       tracks: list(r.tracks, (t) => SpotifyClient.track(t)),
@@ -235,7 +246,7 @@ class SpotifyClient {
   }
 
   async detail(kind, id) {
-    if (!/^[A-Za-z0-9]{10,40}$/.test(String(id))) throw httpError(400, 'Ongeldige Spotify-ID');
+    if (kind !== 'liked' && !/^[A-Za-z0-9]{10,40}$/.test(String(id))) throw httpError(400, 'Ongeldige Spotify-ID');
     if (kind === 'playlist') {
       const [p, items] = await Promise.all([
         this.get(`/playlists/${id}?fields=id,name,uri,type,images,owner(display_name,id),external_urls`, { cacheMs: 5 * 60000 }),
