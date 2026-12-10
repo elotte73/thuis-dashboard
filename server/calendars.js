@@ -353,4 +353,4 @@ function parseIcs(body) {
   return out;
 }
 
-module.exports = { Calendars, parseIcs, parseAfvalwijzer };
+module.exports = { Calendars, parseIcs, parseAfvalwijzer, localToIso };

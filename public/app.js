@@ -329,6 +329,8 @@
         ${b && !dev(b).available ? '<p class="muted">Batterij is onbeschikbaar in Homey.</p>' : ''}
       </section>
 
+      ${gasCard()}
+
       <section class="card s4">
         <div class="card-head"><h2>Zonnepanelen</h2><span>${r.solar ? esc(dev(r.solar).name) : ''}</span></div>
         <div class="kvlist">
@@ -369,6 +371,38 @@
 
   async function loadHistory() {
     try { S.history = await api('GET', '/api/history/today'); schedule(); } catch (e) { /* stil */ }
+    try { S.gas = await api('GET', '/api/history/gas'); schedule(); } catch (e) { /* stil */ }
+  }
+
+  // ----- Gas: per uur vandaag en per dag -----
+  const m3 = (v, d = 2) => (v == null ? '–' : `${nl(v, d)} m³`);
+  function gasCard() {
+    const g = S.gas;
+    if (!g || !g.available) return '';
+    const view = ui.gasView || 'dagen';
+    const bars = (vals, labels, titles) => {
+      const max = Math.max(0.05, ...vals.filter((v) => v != null));
+      return `<div class="chart gas">${vals.map((v, i) => `<div class="col" title="${esc(titles[i])}: ${m3(v, 2)}">${v ? `<div class="b-gas" style="height:${(v / max) * 100}%"></div>` : ''}</div>`).join('')}</div>
+        <div class="axis">${labels.map((l) => `<span>${esc(l)}</span>`).join('')}</div>`;
+    };
+    let chartHtml;
+    if (view === 'uren') {
+      chartHtml = bars(g.hours, ['00', '06', '12', '18', '24'], g.hours.map((_, i) => `${String(i).padStart(2, '0')}:00`));
+    } else {
+      const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
+      chartHtml = bars(g.days.map((x) => x.m3), [day(g.days[0].date), day(g.days[7].date), 'vandaag'], g.days.map((x) => day(x.date)));
+    }
+    return `<section class="card s8">
+        <div class="card-head"><h2>Gas</h2>
+          <div class="seg">${[['uren', 'Vandaag per uur'], ['dagen', 'Per dag']].map(([k, l]) => `<button type="button" class="${view === k ? 'on' : ''}" data-gasview="${k}">${l}</button>`).join('')}</div></div>
+        <div class="gas-kpis">
+          <div><span class="label">Vandaag</span><strong>${m3(g.today)}</strong></div>
+          <div><span class="label">Gisteren</span><strong>${m3(g.yesterday)}</strong></div>
+          <div><span class="label">Deze week</span><strong>${m3(g.week, 1)}</strong></div>
+          <div><span class="label">Deze maand</span><strong>${m3(g.month, 1)}</strong>${g.monthPartial ? '<small class="muted">sinds ' + esc(g.since) + '</small>' : ''}</div>
+        </div>
+        ${chartHtml}
+      </section>`;
   }
 
 
@@ -966,6 +1000,8 @@
 
   // ---------- klikken ----------
   document.addEventListener('click', async (ev) => {
+    const gv = ev.target.closest('[data-gasview]');
+    if (gv) { ui.gasView = gv.dataset.gasview; schedule(); return; }
     const el = ev.target.closest('[data-act], [data-tab], #themeBtn');
     if (!el) return;
 

@@ -319,6 +319,12 @@ class HomeyConnection extends EventEmitter {
     return { type, body: Buffer.from(await res.arrayBuffer()) };
   }
 
+  // Meterstanden uit de Homey-logboeken (bijvoorbeeld meter_gas), alleen punten met een waarde
+  async meterSeries(deviceId, capabilityId, resolution) {
+    const logs = await this.api.insights.getLogEntries({ id: `homey:device:${deviceId}:${capabilityId}`, resolution });
+    return (logs.values || []).filter((v) => typeof v.v === 'number').map((v) => ({ t: new Date(v.t).getTime(), v: v.v }));
+  }
+
   // Uurgemiddelden van vandaag voor het vermogen van een apparaat (bijvoorbeeld de P1).
   // Homey bewaart het vermogen in de logboeken als "energy_power"; oudere apparaten als "measure_power".
   async hourlyToday(deviceId) {

@@ -185,6 +185,66 @@ app.get('/api/history/today', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// Gasverbruik: per uur vandaag en per dag, uit de geschiedenis van de gasmeterstand
+const { localToIso } = require('./calendars');
+const TZN = process.env.TZ || 'Europe/Amsterdam';
+const localDate = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: TZN, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+const localMs = (date, hour = 0) => { const [y, m, d] = date.split('-').map(Number); return new Date(localToIso(y, m, d, hour, 0, 0)).getTime(); };
+function meterAt(series, t) {
+  if (!series.length || t < series[0].t) return null;
+  for (let i = 1; i < series.length; i++) {
+    const a = series[i - 1]; const b = series[i];
+    if (t <= b.t) return a.v + ((b.v - a.v) * (t - a.t)) / Math.max(1, b.t - a.t);
+  }
+  return series[series.length - 1].v;
+}
+const usage = (series, t1, t2) => { const a = meterAt(series, t1); const b = meterAt(series, t2); return a == null || b == null ? null : Math.max(0, Math.round((b - a) * 1000) / 1000); };
+let gasCache = null;
+app.get('/api/history/gas', wrap(async (req, res) => {
+  const p1 = detectRoles().p1;
+  const dev = p1 && homey.devices[p1];
+  if (!dev || !('meter_gas' in dev.caps)) return res.json({ available: false });
+  if (gasCache && Date.now() - gasCache.at < 5 * 60000) return res.json(gasCache.data);
+  const now = Date.now();
+  const today = localDate(now);
+  const [todaySeries, longSeries] = await Promise.all([
+    homey.meterSeries(p1, 'meter_gas', 'today').catch(() => []),
+    homey.meterSeries(p1, 'meter_gas', 'last31Days').catch(() => []),
+  ]);
+  const current = Number(dev.caps.meter_gas);
+  const live = Number.isFinite(current) ? [{ t: now, v: current }] : [];
+  const short = [...todaySeries, ...live].sort((a, b) => a.t - b.t);
+  const long = [...longSeries, ...live].sort((a, b) => a.t - b.t);
+  const hours = [];
+  const nowHour = Number(new Intl.DateTimeFormat('nl-NL', { hour: 'numeric', hourCycle: 'h23', timeZone: TZN }).format(new Date(now))) % 24;
+  for (let hh = 0; hh < 24; hh++) hours.push(hh > nowHour ? null : usage(short, localMs(today, hh), Math.min(now, localMs(today, hh) + 3600000)));
+  const days = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = localDate(localMs(today, 12) - i * 86400000);
+    const start = localMs(d); const end = i === 0 ? now : localMs(localDate(start + 36 * 3600000));
+    days.push({ date: d, m3: usage(long, start, end) });
+  }
+  const todayM3 = Number.isFinite(Number(dev.caps['meter_gas.daily'])) ? Number(dev.caps['meter_gas.daily']) : days[13].m3;
+  days[13].m3 = todayM3;
+  const sum = (list) => { const v = list.filter((x) => x.m3 != null); return v.length ? Math.round(v.reduce((s2, x) => s2 + x.m3, 0) * 100) / 100 : null; };
+  const dow = (new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7; // maandag = 0
+  const monthStart = `${today.slice(0, 8)}01`;
+  const data = {
+    available: true,
+    meter: Number.isFinite(current) ? current : null,
+    today: todayM3,
+    yesterday: days[12].m3,
+    week: sum(days.slice(13 - dow)),
+    month: usage(long, localMs(monthStart), now),
+    since: long.length ? localDate(long[0].t) : null,
+    hours,
+    days,
+  };
+  if (data.month != null && localMs(monthStart) < (long[0] || {}).t) data.monthPartial = true;
+  gasCache = { at: Date.now(), data };
+  res.json(data);
+}));
+
 // ---------- Muziek (Sonos via Homey) ----------
 app.get('/api/music/sources', wrap(async (req, res) => {
   const speakerId = String(req.query.speaker || '');
