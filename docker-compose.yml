@@ -22,7 +22,8 @@ services:
       # BATTERY_DEVICE: "Anker Max AC Battery"
       # THERMOSTAT_DEVICE: "Thermostaat"
     volumes:
-      - ./data:/data
+      # Docker beheert deze opslag zelf, met de juiste rechten voor de container.
+      - dashboard-data:/data
     read_only: true
     tmpfs:
       - /tmp
@@ -31,3 +32,6 @@ services:
     cap_drop:
       - ALL
     mem_limit: 256m
+
+volumes:
+  dashboard-data:

@@ -39,7 +39,7 @@ GitHub → je profiel → **Packages** → `thuis-dashboard` → **Package setti
 Je code blijft privé. Alleen het gebouwde image is openbaar, en daar staan geen sleutels of wachtwoorden in.
 
 ### 3. Het project maken in Container Manager
-1. Maak met File Station de map `/docker/thuis-dashboard` aan, met daarin een lege map `data`.
+1. Maak met File Station de map `/docker/thuis-dashboard` aan. De opslag (instellingen, Spotify-koppeling) regelt Docker zelf in het volume `dashboard-data`.
 2. Container Manager → **Project** → **Maken**.
    - Projectnaam: `thuis-dashboard`
    - Pad: `/docker/thuis-dashboard`
@@ -65,7 +65,7 @@ Volgens de regels van Spotify voor persoonlijke apps. Je hebt **Spotify Premium*
 6. Zet de Client ID in het project bij `SPOTIFY_CLIENT_ID` (Container Manager → Project → Stoppen → Bewerken → Opslaan → Actie → Bouwen).
 7. In het dashboard: **Muziek → Kies wat er speelt → Spotify → Inloggen bij Spotify**. Na het inloggen opent een pagina die niet laadt. Kopieer het adres uit de adresbalk, plak het in het dashboard en klik **Koppelen**.
 
-De koppeling wordt alleen op de NAS bewaard (`data/spotify.json`). **Ontkoppelen** onder de zoekresultaten verwijdert hem weer. Wil je dat iemand anders in huis ook inlogt, zet die persoon dan bij **User Management** van de Spotify-app (maximaal 5).
+De koppeling wordt alleen op de NAS bewaard (in het volume `dashboard-data`, bestand `spotify.json`). **Ontkoppelen** onder de zoekresultaten verwijdert hem weer. Wil je dat iemand anders in huis ook inlogt, zet die persoon dan bij **User Management** van de Spotify-app (maximaal 5).
 
 ## Op de tablet en telefoon
 - **Android-tablet aan de muur:** gebruik Fully Kiosk Browser met als startadres `http://192.168.1.5:8090`.
@@ -78,7 +78,7 @@ De koppeling wordt alleen op de NAS bewaard (`data/spotify.json`). **Ontkoppelen
 | "Homey offline" | Klopt `HOMEY_ADDRESS` (`http://192.168.20.10`) en de sleutel? Kijk bij Container Manager → Container → `thuis-dashboard` → **Logboek**. |
 | Een tegel kiest het verkeerde apparaat | Vul de optionele regels `P1_DEVICE`, `SOLAR_DEVICE`, `BATTERY_DEVICE` of `THERMOSTAT_DEVICE` in met de exacte naam uit Homey. |
 | Lampen ontbreken bij Lampen | Zet in Homey bij het apparaat **Aangesloten** op **Lamp**. Alleen lampen worden meegenomen. |
-| Licht/donker of de Spotify-koppeling is na een herstart weg | De map `data` is niet schrijfbaar voor de container. File Station → `docker/thuis-dashboard/data` → rechtermuisknop **Eigenschappen** → **Machtigingen** → **Maken** → gebruiker **Everyone** → vink **Lezen** en **Schrijven** aan → **Gereed** → **Opslaan**. Daarna **Actie → Bouwen**. |
+| Licht/donker of de Spotify-koppeling is na een herstart weg | De opslag is niet schrijfbaar voor de container (`/healthz` toont `"dataWritable":false`). Gebruik een benoemd volume: zet in het project bij `volumes:` de regel `- dashboard-data:/data` (in plaats van `- ./data:/data`) en onderaan het bestand `volumes:` met daaronder `  dashboard-data:`. Zie `docker-compose.yml`. |
 | Geen grafiek per uur | De sleutel mist **Logs weergeven**. Maak een nieuwe sleutel met dat recht. |
 | Bij Muziek staat "Homey weigert dit" | De sleutel mist **Flows weergeven** en **Flows starten**. Maak een nieuwe sleutel met die rechten erbij en zet hem in het project. |
 | Geen favorieten bij Muziek | Voeg in de Sonos-app favorieten toe en druk op **Vernieuwen**. |
