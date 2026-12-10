@@ -241,6 +241,20 @@ app.get('/api/history/gas', wrap(async (req, res) => {
     days,
   };
   if (data.month != null && localMs(monthStart) < (long[0] || {}).t) data.monthPartial = true;
+  // Verwachting voor de hele maand: wat er al verbruikt is plus het gemiddelde van de laatste 7 hele dagen
+  const full = days.slice(6, 13).map((x) => x.m3).filter((v) => v != null);
+  const avg = full.length ? full.reduce((a2, b2) => a2 + b2, 0) / full.length : null;
+  const [yy, mm, dd] = today.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+  data.avgDay = avg == null ? null : Math.round(avg * 100) / 100;
+  data.daysInMonth = daysInMonth;
+  data.dayOfMonth = dd;
+  if (avg != null && data.month != null && !data.monthPartial) {
+    data.forecast = Math.round((data.month + avg * (daysInMonth - dd) + Math.max(0, avg - (todayM3 || 0))) * 10) / 10;
+  } else if (avg != null) {
+    data.forecast = Math.round(avg * daysInMonth * 10) / 10; // te weinig geschiedenis: schatting op basis van het gemiddelde
+    data.forecastRough = true;
+  }
   gasCache = { at: Date.now(), data };
   res.json(data);
 }));
@@ -429,6 +443,13 @@ app.put('/api/settings', (req, res) => {
   const next = { ...settings };
   if (req.body && ['light', 'dark', 'auto'].includes(req.body.theme)) next.theme = req.body.theme;
   if (req.body && req.body.layout && typeof req.body.layout === 'object') next.layout = req.body.layout;
+  for (const k of ['gasPrice', 'gasFixed']) {
+    if (req.body && k in req.body) {
+      const v = req.body[k] === '' || req.body[k] === null ? null : Number(String(req.body[k]).replace(',', '.'));
+      if (v !== null && (!Number.isFinite(v) || v < 0 || v > 1000)) return res.status(400).json({ error: 'Vul een geldig bedrag in' });
+      next[k] = v;
+    }
+  }
   settings = next;
   writeSettings(settings);
   broadcast({ type: 'settings', settings });

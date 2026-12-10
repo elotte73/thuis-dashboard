@@ -90,7 +90,12 @@
     renderStatus();
     renderVersion();
     if (ui.tab === 'overzicht') { const h = overzicht(); if (h !== ui.lastOvHtml) { $('#tab-overzicht').innerHTML = h; ui.lastOvHtml = h; } }
-    if (ui.tab === 'energie') $('#tab-energie').innerHTML = energie();
+    if (ui.tab === 'energie') {
+      // Niet opnieuw tekenen terwijl iemand de gasprijs aan het typen is
+      const act = document.activeElement;
+      const typing = act && (act.id === 'gas-price' || act.id === 'gas-fixed');
+      if (!typing) { const h = energie(); if (h !== ui.lastEnHtml) { $('#tab-energie').innerHTML = h; ui.lastEnHtml = h; } }
+    }
     if (ui.tab === 'muziek' && !ui.sliding) {
       const act = document.activeElement;
       const keep = act && (act.id === 'sp-q' || act.id === 'sp-cb') ? { id: act.id, s: act.selectionStart, e: act.selectionEnd } : null;
@@ -402,7 +407,34 @@
           <div><span class="label">Deze maand</span><strong>${m3(g.month, 1)}</strong>${g.monthPartial ? '<small class="muted">sinds ' + esc(g.since) + '</small>' : ''}</div>
         </div>
         ${chartHtml}
+        ${gasCost(g)}
       </section>`;
+  }
+
+  const eur = (v) => (v == null ? '–' : `€ ${v.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  function gasCost(g) {
+    const price = S.settings && S.settings.gasPrice;
+    const fixed = (S.settings && S.settings.gasFixed) || 0;
+    const month = new Date().toLocaleDateString('nl-NL', { month: 'long', timeZone: 'Europe/Amsterdam' });
+    const edit = ui.gasEdit || price == null;
+    const form = `<div class="gas-price">
+        <label>Gasprijs per m³ (alles erin)<span>€ <input id="gas-price" class="field" inputmode="decimal" value="${price == null ? '' : String(price).replace('.', ',')}" placeholder="1,25"></span></label>
+        <label>Vaste kosten per maand (optioneel)<span>€ <input id="gas-fixed" class="field" inputmode="decimal" value="${fixed ? String(fixed).replace('.', ',') : ''}" placeholder="0"></span></label>
+        <button type="button" class="btn primary" data-gasprice="save">Opslaan</button>
+        <small class="muted">De prijs per m³ inclusief energiebelasting en btw staat in je Zonneplan-app. Vaste kosten zijn bijvoorbeeld netbeheer en vastrecht voor gas.</small>
+      </div>`;
+    if (edit) return `<div class="gas-cost">${form}</div>`;
+    const soFar = g.month == null ? null : g.month * price + (fixed * (g.dayOfMonth / g.daysInMonth));
+    const fc = g.forecast == null ? null : g.forecast * price + fixed;
+    return `<div class="gas-cost">
+        <div class="gas-kpis">
+          <div><span class="label">Kosten ${esc(month)} tot nu</span><strong>${eur(soFar)}</strong></div>
+          <div class="hl"><span class="label">Verwachting ${esc(month)}</span><strong>${eur(fc)}</strong><small class="muted">${g.forecast == null ? '' : `≈ ${nl(g.forecast, 0)} m³${g.forecastRough ? ' (ruwe schatting)' : ''}`}</small></div>
+          <div><span class="label">Gemiddeld per dag</span><strong>${m3(g.avgDay)}</strong><small class="muted">${g.avgDay == null ? '' : eur(g.avgDay * price)}</small></div>
+          <div><span class="label">Gasprijs</span><strong>${eur(price)}</strong><button type="button" class="linkbtn" data-gasprice="edit">Aanpassen</button></div>
+        </div>
+        <small class="muted">Verwachting = verbruik tot nu + gemiddelde van de laatste 7 dagen voor de rest van de maand${fixed ? ', inclusief vaste kosten' : ''}. Kouder weer betekent meer verbruik.</small>
+      </div>`;
   }
 
 
@@ -1000,6 +1032,16 @@
 
   // ---------- klikken ----------
   document.addEventListener('click', async (ev) => {
+    const gp = ev.target.closest('[data-gasprice]');
+    if (gp) {
+      if (gp.dataset.gasprice === 'edit') { ui.gasEdit = true; schedule(); return; }
+      try {
+        S.settings = await api('PUT', '/api/settings', { gasPrice: $('#gas-price').value.trim(), gasFixed: $('#gas-fixed').value.trim() });
+        ui.gasEdit = false; schedule();
+        if (window.tdToast) window.tdToast('Gasprijs opgeslagen');
+      } catch (err) { if (window.tdToast) window.tdToast(err.message); }
+      return;
+    }
     const gv = ev.target.closest('[data-gasview]');
     if (gv) { ui.gasView = gv.dataset.gasview; schedule(); return; }
     const el = ev.target.closest('[data-act], [data-tab], #themeBtn');
