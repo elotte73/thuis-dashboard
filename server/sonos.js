@@ -269,6 +269,20 @@ class SonosLocal extends EventEmitter {
     return { status: this.status, error: this.error, spotify: !!(this.spotifySn || this.spotifyDesc), rooms };
   }
 
+  // Voor diagnose: wat het dashboard van het Sonos-systeem ziet (zonder geheimen).
+  debug() {
+    const speakers = Object.values(this.homey.devices || {}).filter((d) => d.class === 'speaker');
+    return {
+      status: this.status,
+      error: this.error,
+      rooms: Object.values(this.rooms).map((r) => ({ uuid: r.uuid, name: r.name, host: r.host, coordinator: r.coordinator })),
+      homey: speakers.map((d) => ({ id: d.id, name: d.name, group: d.caps.sonos_group, hasPlaying: 'speaker_playing' in d.caps, matched: this.map[d.id] || null })),
+      playing: Object.fromEntries(Object.entries(this.play).map(([k, v]) => [k, { transport: v.transport, title: v.title, artist: v.artist, art: !!v.art }])),
+      spotifySn: this.spotifySn,
+      spotifyDesc: !!this.spotifyDesc,
+    };
+  }
+
   emitChange(force = false) {
     const snap = this.snapshot();
     // De lopende positie veroorzaakt geen update; die rekent de browser zelf door.

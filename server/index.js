@@ -197,6 +197,8 @@ app.post('/api/music/spotify', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get('/api/sonos/debug', (req, res) => res.json(sonos.debug ? sonos.debug() : { status: sonos.status }));
+
 // ---------- Spotify ----------
 const spotifyChanged = () => broadcast({ type: 'spotify', spotify: spotify.status() });
 app.get('/api/spotify/status', (req, res) => res.json(spotify.status()));
