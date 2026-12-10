@@ -1,0 +1,19 @@
+{
+  "name": "thuis-dashboard",
+  "version": "1.0.0",
+  "description": "Eigen dashboard voor Homey Pro, draait lokaal op de NAS",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "HOMEY_MOCK=1 DATA_DIR=./data node server/index.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "homey-api": "^3.21.3",
+    "ws": "^8.23.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}

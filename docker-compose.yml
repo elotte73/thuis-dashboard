@@ -1,0 +1,29 @@
+# Plak dit in Container Manager > Project > Maken (of Bewerken).
+# Vul bij HOMEY_TOKEN een eigen API-sleutel van Homey in.
+services:
+  thuis-dashboard:
+    image: ghcr.io/elotte73/thuis-dashboard:latest
+    pull_policy: always
+    container_name: thuis-dashboard
+    restart: unless-stopped
+    ports:
+      - "8090:8080"
+    environment:
+      HOMEY_ADDRESS: "http://192.168.20.10"
+      HOMEY_TOKEN: "plak-hier-de-api-sleutel"
+      TZ: "Europe/Amsterdam"
+      # Optioneel, alleen als de energietegels het verkeerde apparaat kiezen:
+      # P1_DEVICE: "P1 Meter"
+      # SOLAR_DEVICE: "Lotte - 31725 — Omvormer"
+      # BATTERY_DEVICE: "Anker Max AC Battery"
+      # THERMOSTAT_DEVICE: "Thermostaat"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m

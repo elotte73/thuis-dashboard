@@ -1,0 +1,169 @@
+// Thuis Dashboard – server
+// Serveert de webapp, praat lokaal met Homey en stuurt wijzigingen live door via WebSocket.
+
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const express = require('express');
+const { WebSocketServer } = require('ws');
+const { HomeyConnection } = require('./homey');
+
+const PORT = Number(process.env.PORT || 8080);
+const HOMEY_ADDRESS = (process.env.HOMEY_ADDRESS || '').replace(/\/$/, '');
+const HOMEY_TOKEN = process.env.HOMEY_TOKEN || '';
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+
+// Optioneel: vaste apparaatnamen voor de energietegels (anders automatisch herkend).
+const ROLE_NAMES = {
+  p1: process.env.P1_DEVICE || '',
+  solar: process.env.SOLAR_DEVICE || '',
+  battery: process.env.BATTERY_DEVICE || '',
+  thermostat: process.env.THERMOSTAT_DEVICE || '',
+};
+
+const MOCK = process.env.HOMEY_MOCK === '1';
+if (!MOCK && (!HOMEY_ADDRESS || !HOMEY_TOKEN)) {
+  console.error('HOMEY_ADDRESS en HOMEY_TOKEN moeten zijn ingesteld (zie README).');
+  process.exit(1);
+}
+
+// ---------- instellingen (thema, indeling) ----------
+const DEFAULT_SETTINGS = { theme: 'light' };
+function readSettings() {
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
+  } catch (e) {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+function writeSettings(s) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${SETTINGS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+    fs.renameSync(tmp, SETTINGS_FILE);
+  } catch (err) {
+    console.warn(`[instellingen] kon niet opslaan in ${DATA_DIR} (${err.code || err.message}); ze gelden tot de volgende herstart`);
+  }
+}
+let settings = readSettings();
+
+// ---------- Homey ----------
+const homey = MOCK
+  ? new (require('./mock').MockHomey)()
+  : new HomeyConnection({ address: HOMEY_ADDRESS, token: HOMEY_TOKEN });
+
+function detectRoles() {
+  const devs = Object.values(homey.devices);
+  const byName = (n) => n && devs.find((d) => d.name.toLowerCase() === n.toLowerCase());
+  const pick = (role, fn) => {
+    const named = byName(ROLE_NAMES[role]);
+    if (named) return named.id;
+    const found = devs.find(fn);
+    return found ? found.id : null;
+  };
+  return {
+    p1: pick('p1', (d) => 'meter_power.returned' in d.caps || 'meter_power.daily' in d.caps || /p1/i.test(d.name)),
+    solar: pick('solar', (d) => d.class === 'solarpanel'),
+    battery: pick('battery', (d) => d.class === 'battery' && 'measure_battery' in d.caps),
+    thermostat: pick('thermostat', (d) => d.class === 'thermostat' && 'target_temperature' in d.caps),
+  };
+}
+
+function fullState() {
+  return { ...homey.snapshot(), roles: detectRoles(), settings };
+}
+
+// ---------- HTTP ----------
+const app = express();
+app.use(express.json({ limit: '64kb' }));
+
+app.get('/healthz', (req, res) => {
+  res.status(homey.status === 'online' ? 200 : 503).json({ status: homey.status });
+});
+
+app.get('/api/state', (req, res) => res.json(fullState()));
+
+const wrap = (fn) => (req, res) => {
+  Promise.resolve(fn(req, res)).catch((err) => {
+    res.status(err.status || 500).json({ error: err.message || 'Onbekende fout' });
+  });
+};
+
+app.post('/api/devices/:id/capability', wrap(async (req, res) => {
+  const { capabilityId, value } = req.body || {};
+  if (typeof capabilityId !== 'string') return res.status(400).json({ error: 'capabilityId ontbreekt' });
+  await homey.setCapability(req.params.id, capabilityId, value);
+  res.json({ ok: true });
+}));
+
+app.post('/api/lights', wrap(async (req, res) => {
+  const { zoneId = null, on } = req.body || {};
+  if (typeof on !== 'boolean') return res.status(400).json({ error: 'on moet true of false zijn' });
+  res.json(await homey.setLights({ zoneId, on }));
+}));
+
+app.post('/api/covers', wrap(async (req, res) => {
+  const { zoneId = null, state } = req.body || {};
+  if (!['up', 'down', 'idle'].includes(state)) return res.status(400).json({ error: 'state moet up, down of idle zijn' });
+  res.json(await homey.setCovers({ zoneId, state }));
+}));
+
+app.get('/api/history/today', wrap(async (req, res) => {
+  const roles = detectRoles();
+  const out = { consumption: null, solar: null };
+  if (roles.p1) out.consumption = await homey.hourlyToday(roles.p1, 'measure_power').catch(() => null);
+  if (roles.solar) out.solar = await homey.hourlyToday(roles.solar, 'measure_power').catch(() => null);
+  res.json(out);
+}));
+
+app.get('/api/settings', (req, res) => res.json(settings));
+app.put('/api/settings', (req, res) => {
+  const next = { ...settings };
+  if (req.body && ['light', 'dark', 'auto'].includes(req.body.theme)) next.theme = req.body.theme;
+  if (req.body && req.body.layout && typeof req.body.layout === 'object') next.layout = req.body.layout;
+  settings = next;
+  writeSettings(settings);
+  broadcast({ type: 'settings', settings });
+  res.json(settings);
+});
+
+app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], maxAge: '1h' }));
+
+// ---------- WebSocket ----------
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+function broadcast(msg) {
+  const data = JSON.stringify(msg);
+  for (const client of wss.clients) {
+    if (client.readyState === 1) client.send(data);
+  }
+}
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+  ws.send(JSON.stringify({ type: 'state', state: fullState() }));
+});
+
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 30000);
+
+homey.on('capability', (c) => broadcast({ type: 'cap', ...c }));
+homey.on('device', (d) => broadcast({ type: 'device', device: d }));
+homey.on('reload', () => broadcast({ type: 'state', state: fullState() }));
+homey.on('status', (status) => broadcast({ type: 'status', status, error: homey.lastError }));
+
+server.listen(PORT, () => {
+  console.log(`Thuis Dashboard draait op poort ${PORT}`);
+  homey.start();
+});
+
+process.on('SIGTERM', () => server.close(() => process.exit(0)));
