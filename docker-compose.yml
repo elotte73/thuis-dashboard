@@ -12,6 +12,10 @@ services:
       HOMEY_ADDRESS: "http://192.168.20.10"
       HOMEY_TOKEN: "plak-hier-de-api-sleutel"
       TZ: "Europe/Amsterdam"
+      # Spotify zoeken en bladeren (zie README, stap 5). Geen Client Secret nodig.
+      SPOTIFY_CLIENT_ID: ""
+      # Waar het dashboard de Sonos-speakers zoekt (standaard 192.168.1.0/24 en het netwerk van Homey):
+      # SONOS_SUBNETS: "192.168.1.0/24"
       # Optioneel, alleen als de energietegels het verkeerde apparaat kiezen:
       # P1_DEVICE: "P1 Meter"
       # SOLAR_DEVICE: "Lotte - 31725 — Omvormer"

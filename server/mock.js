@@ -138,4 +138,61 @@ class MockHomey extends EventEmitter {
   }
 }
 
-module.exports = { MockHomey };
+// Nep-Sonos: volgt de nep-Homey en speelt nep-Spotify af.
+class MockSonos extends EventEmitter {
+  constructor(homey) { super(); this.homey = homey; this.status = 'searching'; }
+  start() {
+    this.status = 'online';
+    this.emit('change', this.snapshot());
+    this.homey.on('reload', () => this.emit('change', this.snapshot()));
+    this.homey.on('device', () => this.emit('change', this.snapshot()));
+  }
+  snapshot() {
+    const sp = Object.values(this.homey.devices).filter((d) => d.class === 'speaker');
+    const rooms = {};
+    for (const d of sp) {
+      const group = sp.filter((x) => x.caps.sonos_group === d.caps.sonos_group);
+      const c = group[0];
+      rooms[d.id] = {
+        room: d.name.replace('Sonos ', ''), coordinator: c.id, group: group.map((x) => x.id),
+        playing: !!c.caps.speaker_playing, title: c.caps.speaker_track, artist: c.caps.speaker_artist, album: c.caps.speaker_album,
+        duration: c.caps.speaker_duration, position: c.caps.speaker_position, at: Date.now(), art: null, posKey: c.caps.speaker_track,
+      };
+    }
+    return { status: this.status, error: null, spotify: true, rooms };
+  }
+  async albumArt() { throw httpError(404, 'Geen albumhoes'); }
+  async playSpotify(id, uri) {
+    const sp = this.homey.devices[id];
+    if (!sp) throw httpError(404, 'Onbekende speaker');
+    for (const d of Object.values(this.homey.devices).filter((x) => x.class === 'speaker' && x.caps.sonos_group === sp.caps.sonos_group)) {
+      Object.assign(d.caps, { speaker_playing: true, speaker_track: `Spotify ${uri.split(':')[1]}`, speaker_artist: 'Testartiest', speaker_album: 'Testalbum', speaker_position: 0, speaker_duration: 200 });
+    }
+    this.homey.emit('reload');
+    this.emit('change', this.snapshot());
+  }
+}
+
+// Nep-Spotify (SPOTIFY_MOCK=1)
+class MockSpotify {
+  constructor() { this.connected = false; }
+  status() { return { configured: true, connected: this.connected, user: this.connected ? 'Erik' : null, redirectUri: 'http://127.0.0.1:8090/callback' }; }
+  startAuth() { return 'https://accounts.spotify.com/authorize?client_id=test&state=abc'; }
+  async finishAuth(u) { if (!/code=/.test(u || '')) throw httpError(400, 'Plak het volledige adres uit de adresbalk (begint met http://127.0.0.1)'); this.connected = true; return this.status(); }
+  disconnect() { this.connected = false; }
+  async search(q) {
+    const t = (i) => ({ kind: 'track', id: `t${i}aaaaaaaaaa`, uri: `spotify:track:t${i}aaaaaaaaaa`, name: `${q} nummer ${i + 1}`, sub: 'Testartiest', album: 'Testalbum', duration: 200 + i, image: null, url: 'https://open.spotify.com' });
+    const it = (kind, i) => ({ kind, id: `${kind[0]}${i}aaaaaaaaaa`, uri: `spotify:${kind}:${kind[0]}${i}aaaaaaaaaa`, name: `${q} ${kind} ${i + 1}`, sub: kind === 'artist' ? 'Artiest' : 'Testartiest · 2024', image: null, url: 'https://open.spotify.com' });
+    return { tracks: [0, 1, 2, 3, 4].map(t), albums: [0, 1, 2, 3].map((i) => it('album', i)), artists: [0, 1, 2].map((i) => it('artist', i)), playlists: [0, 1, 2, 3].map((i) => it('playlist', i)) };
+  }
+  async myPlaylists() {
+    return { playlists: ['Zondagochtend', 'Feestje', 'Klussen', 'Kinderliedjes', 'Rustig'].map((n, i) => ({ kind: 'playlist', id: `p${i}bbbbbbbbbb`, uri: `spotify:playlist:p${i}bbbbbbbbbb`, name: n, sub: 'Van Erik', image: null, url: 'https://open.spotify.com' })) };
+  }
+  async detail(kind, id) {
+    const item = { kind, id, uri: `spotify:${kind}:${id}`, name: kind === 'liked' ? 'Opgeslagen nummers' : `Test ${kind}`, sub: 'Testartiest', image: null, url: 'https://open.spotify.com' };
+    if (kind === 'artist') return { item, albums: [0, 1, 2].map((i) => ({ kind: 'album', id: `a${i}cccccccccc`, uri: `spotify:album:a${i}cccccccccc`, name: `Album ${i + 1}`, sub: '2020', image: null })) };
+    return { item, tracks: [0, 1, 2, 3, 4, 5].map((i) => ({ kind: 'track', id: `t${i}dddddddddd`, uri: `spotify:track:t${i}dddddddddd`, name: `Nummer ${i + 1}`, sub: 'Testartiest', duration: 180 + i * 7, image: null })) };
+  }
+}
+
+module.exports = { MockHomey, MockSonos, MockSpotify };

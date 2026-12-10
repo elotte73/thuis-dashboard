@@ -5,8 +5,9 @@
   'use strict';
 
   const S = { status: 'connecting', error: null, zones: {}, devices: {}, roles: {}, settings: { theme: 'light' }, history: null };
-  const ui = { tab: 'overzicht', expanded: {}, srcTab: 'favorite', speaker: null, sliding: false, posAt: {} };
+  const ui = { tab: 'overzicht', expanded: {}, srcTab: 'favorite', speaker: null, sliding: false, posAt: {}, sonosRx: Date.now(), optimistic: {}, q: '', cb: '', detail: null };
   const M = { loading: false, error: null, favorites: null, playlists: null };
+  const SP = { results: null, searching: false, error: null, mine: null, detail: null, detailLoading: false, authUrl: null, busy: false };
   try { ui.speaker = localStorage.getItem('td-speaker'); } catch (e) { /* geen opslag */ }
 
   // ---------- hulpjes ----------
@@ -52,7 +53,7 @@
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
-      if (msg.type === 'state') { checkVersion(msg.state.version); Object.assign(S, msg.state); }
+      if (msg.type === 'state') { checkVersion(msg.state.version); Object.assign(S, msg.state); ui.sonosRx = Date.now(); }
       else if (msg.type === 'cap') {
         const d = S.devices[msg.id];
         if (d) d.caps[msg.cap] = msg.value;
@@ -62,6 +63,8 @@
       else if (msg.type === 'device') { if (S.devices[msg.device.id]) Object.assign(S.devices[msg.device.id], msg.device); }
       else if (msg.type === 'status') { S.status = msg.status; S.error = msg.error; }
       else if (msg.type === 'settings') S.settings = msg.settings;
+      else if (msg.type === 'sonos') { S.sonos = msg.sonos; ui.sonosRx = Date.now(); }
+      else if (msg.type === 'spotify') { S.spotify = msg.spotify; if (!msg.spotify.connected) { SP.mine = null; SP.results = null; } }
       schedule();
     };
     ws.onclose = () => {
@@ -86,7 +89,15 @@
     renderVersion();
     if (ui.tab === 'overzicht') $('#tab-overzicht').innerHTML = overzicht();
     if (ui.tab === 'energie') $('#tab-energie').innerHTML = energie();
-    if (ui.tab === 'muziek' && !ui.sliding) $('#tab-muziek').innerHTML = muziek();
+    if (ui.tab === 'muziek' && !ui.sliding) {
+      const act = document.activeElement;
+      const keep = act && (act.id === 'sp-q' || act.id === 'sp-cb') ? { id: act.id, s: act.selectionStart, e: act.selectionEnd } : null;
+      $('#tab-muziek').innerHTML = muziek();
+      if (keep) {
+        const el = document.getElementById(keep.id);
+        if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch (e) { /* type=url */ } }
+      }
+    }
     updateProgress();
   }
 
@@ -369,13 +380,33 @@
     if (d) ui.posAt[id] = { pos: Number(d.caps.speaker_position) || 0, at: Date.now() };
   }
 
-  function livePos(d) {
+  // Wat er speelt: liefst rechtstreeks van de Sonos (actueel), anders zoals Homey het kent.
+  function np(d) {
+    const rooms = S.sonos && S.sonos.status === 'online' ? S.sonos.rooms || {} : {};
+    const r = rooms[d.id];
+    let out;
+    if (r) {
+      const c = (r.coordinator && rooms[r.coordinator]) || r;
+      let pos = c.position;
+      if (pos != null && c.playing) pos += (Date.now() - ui.sonosRx) / 1000;
+      out = { src: 'sonos', playing: !!c.playing, track: c.title, artist: c.artist, album: c.album, duration: c.duration, pos, groupKey: r.coordinator || d.id, artKey: c.art };
+    } else {
+      out = { src: 'homey', playing: !!d.caps.speaker_playing, track: d.caps.speaker_track, artist: d.caps.speaker_artist, album: d.caps.speaker_album, duration: d.caps.speaker_duration, pos: homeyPos(d), groupKey: d.caps.sonos_group || d.id, artKey: d.art };
+    }
+    const o = ui.optimistic[out.groupKey];
+    if (o && o.until > Date.now()) out.playing = o.playing;
+    if (out.duration && out.pos != null) out.pos = Math.min(out.pos, out.duration);
+    return out;
+  }
+
+  function livePos(d) { return np(d).pos; }
+
+  function homeyPos(d) {
     if (!ui.posAt[d.id]) markPos(d.id);
     const p = ui.posAt[d.id];
     let pos = p ? p.pos : Number(d.caps.speaker_position) || 0;
     if (p && d.caps.speaker_playing) pos += (Date.now() - p.at) / 1000;
-    const dur = Number(d.caps.speaker_duration) || 0;
-    return dur ? Math.min(pos, dur) : pos;
+    return pos;
   }
 
   const mmss = (sec) => {
@@ -387,7 +418,7 @@
   function groups() {
     const map = new Map();
     for (const d of speakers()) {
-      const key = d.caps.sonos_group || d.id;
+      const key = np(d).groupKey;
       if (!map.has(key)) map.set(key, []);
       map.get(key).push(d);
     }
@@ -397,12 +428,14 @@
   function selectedSpeaker() {
     const list = speakers();
     let d = list.find((x) => x.id === ui.speaker);
-    if (!d) d = list.find((x) => x.caps.speaker_playing) || list[0] || null;
+    if (!d) d = list.find((x) => np(x).playing) || list[0] || null;
     return d;
   }
 
   function groupOf(d) {
-    return d ? speakers().filter((x) => (x.caps.sonos_group || x.id) === (d.caps.sonos_group || d.id)) : [];
+    if (!d) return [];
+    const k = np(d).groupKey;
+    return speakers().filter((x) => np(x).groupKey === k);
   }
 
   const ICON = {
@@ -417,27 +450,31 @@
     note: '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
   };
 
+  const badArt = new Set(); // hoezen die niet bestaan niet steeds opnieuw opvragen
   function artBox(d, cls) {
     // De sleutel verandert per nummer, zodat de browser bij elk nieuw nummer de nieuwe hoes ophaalt.
-    const key = d ? [d.caps.speaker_track, d.caps.speaker_artist, d.caps.speaker_album, d.art].map((x) => x || '').join('|') : '';
-    const url = d && (d.art || d.caps.speaker_track) ? `/api/art/${encodeURIComponent(d.id)}?k=${encodeURIComponent(key)}` : null;
-    return `<div class="art ${cls}">${ICON.note}${url ? `<img class="art-img" src="${esc(url)}" alt="">` : ''}</div>`;
+    const n = d ? np(d) : null;
+    const key = n ? [n.track, n.artist, n.album, n.artKey].map((x) => x || '').join('|') : '';
+    const url = n && (n.artKey || n.track) ? `/api/art/${encodeURIComponent(d.id)}?k=${encodeURIComponent(key)}` : null;
+    const ok = url && !badArt.has(url);
+    return `<div class="art ${cls}">${ICON.note}${ok ? `<img class="art-img" src="${esc(url)}" alt="">` : ''}</div>`;
   }
 
   function trackLine(d) {
-    const parts = [d.caps.speaker_artist, d.caps.speaker_album].filter(Boolean);
+    const n = np(d);
+    const parts = [n.artist, n.album].filter(Boolean);
     return parts.join(' · ');
   }
 
   function muziekStrip() {
     const list = speakers();
     if (!list.length) return '';
-    const playing = groups().filter((g) => g.list.some((d) => d.caps.speaker_playing));
+    const playing = groups().filter((g) => g.list.some((d) => np(d).playing));
     const items = playing.map((g) => {
       const d = g.list[0];
       return `<div class="np-mini">
         ${artBox(d, 'art-s')}
-        <div class="np-mini-t"><strong>${esc(d.caps.speaker_track || 'Speelt')}</strong><span>${esc(trackLine(d) || g.list.map(shortName).join(', '))}</span><span class="muted">${esc(g.list.map(shortName).join(' + '))}</span></div>
+        <div class="np-mini-t"><strong>${esc(np(d).track || 'Speelt')}</strong><span>${esc(trackLine(d) || g.list.map(shortName).join(', '))}</span><span class="muted">${esc(g.list.map(shortName).join(' + '))}</span></div>
         <button type="button" class="tile-btn" data-act="sp-play" data-id="${esc(d.id)}" aria-label="Pauzeer ${esc(shortName(d))}">${ICON.pause}</button>
       </div>`;
     }).join('');
@@ -455,15 +492,16 @@
     const sel = selectedSpeaker();
     if (!M.favorites && !M.loading && !M.error) loadSources();
     const grp = groupOf(sel);
-    const playing = !!sel.caps.speaker_playing;
-    const dur = Number(sel.caps.speaker_duration) || 0;
-    const pos = livePos(sel);
+    const cur = np(sel);
+    const playing = cur.playing;
+    const dur = Number(cur.duration) || 0;
+    const pos = cur.pos;
     const repeat = sel.caps.speaker_repeat || 'none';
     const allGrouped = groups().length === 1 && list.length > 1;
 
     const chips = groups().map((g) => {
       const on = g.list.some((d) => d.id === sel.id);
-      const p = g.list.some((d) => d.caps.speaker_playing);
+      const p = g.list.some((d) => np(d).playing);
       return `<button type="button" class="chip ${on ? 'on' : ''}" data-act="sp-select" data-id="${esc(g.list[0].id)}" aria-pressed="${on}">
         ${p ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}${esc(g.list.map(shortName).join(' + '))}</button>`;
     }).join('');
@@ -474,7 +512,7 @@
       <div class="np">
         ${artBox(sel, 'art-l')}
         <div class="np-body">
-          <div class="np-title">${esc(sel.caps.speaker_track || (playing ? 'Speelt' : 'Niets geselecteerd'))}</div>
+          <div class="np-title">${esc(cur.track || (playing ? 'Speelt' : 'Er speelt niets'))}</div>
           <div class="np-sub">${esc(trackLine(sel) || ' ')}</div>
           <div class="progress" aria-hidden="true"><div id="np-bar" style="width:${dur ? (pos / dur) * 100 : 0}%"></div></div>
           <div class="np-times"><span id="np-pos">${mmss(pos)}</span><span>${dur ? mmss(dur) : ''}</span></div>
@@ -497,7 +535,7 @@
         <div class="sp-head">
           <button type="button" class="name" data-act="sp-select" data-id="${esc(d.id)}">
             <strong>${esc(shortName(d))}</strong>
-            <span>${d.available ? (d.caps.speaker_playing ? 'Speelt' : 'Gepauzeerd') : 'Onbeschikbaar'}${inGroup ? ` · in groep ${esc(d.caps.sonos_group || '')}` : ''}</span>
+            <span>${d.available ? (np(d).playing ? 'Speelt' : 'Gepauzeerd') : 'Onbeschikbaar'}${inGroup ? ` · samen met ${esc(groupOf(d).filter((x) => x.id !== d.id).map(shortName).join(', '))}` : ''}</span>
           </button>
           ${inGroup ? `<button type="button" class="linkbtn" data-act="sp-leave" data-id="${esc(d.id)}">Los</button>` : ''}
         </div>
@@ -520,7 +558,8 @@
 
     const items = ui.srcTab === 'favorite' ? M.favorites : M.playlists;
     let body;
-    if (M.loading && !items) body = '<p class="muted">Laden…</p>';
+    if (ui.srcTab === 'spotify') body = spotifyPane(grp);
+    else if (M.loading && !items) body = '<p class="muted">Laden…</p>';
     else if (M.error) body = `<p class="muted">${esc(M.error)}</p>`;
     else if (!items || !items.length) {
       body = ui.srcTab === 'favorite'
@@ -541,8 +580,9 @@
           <div class="seg" role="tablist">
             <button type="button" role="tab" class="${ui.srcTab === 'favorite' ? 'on' : ''}" aria-selected="${ui.srcTab === 'favorite'}" data-act="src-tab" data-kind="favorite">Favorieten${M.favorites ? ` (${M.favorites.length})` : ''}</button>
             <button type="button" role="tab" class="${ui.srcTab === 'playlist' ? 'on' : ''}" aria-selected="${ui.srcTab === 'playlist'}" data-act="src-tab" data-kind="playlist">Afspeellijsten${M.playlists ? ` (${M.playlists.length})` : ''}</button>
+            <button type="button" role="tab" class="${ui.srcTab === 'spotify' ? 'on' : ''}" aria-selected="${ui.srcTab === 'spotify'}" data-act="src-tab" data-kind="spotify">Spotify</button>
           </div>
-          <button type="button" class="btn sm" data-act="src-refresh">${M.loading ? 'Laden…' : 'Vernieuwen'}</button>
+          ${ui.srcTab === 'spotify' ? '' : `<button type="button" class="btn sm" data-act="src-refresh">${M.loading ? 'Laden…' : 'Vernieuwen'}</button>`}
         </div>
       </div>
       <p class="muted" style="margin:0;font-size:13px">Speelt af op: <strong>${esc(grp.map(shortName).join(' + '))}</strong></p>
@@ -558,10 +598,175 @@
     const bar = document.getElementById('np-bar');
     const lbl = document.getElementById('np-pos');
     if (!sel || !bar || !lbl) return;
-    const dur = Number(sel.caps.speaker_duration) || 0;
-    const pos = livePos(sel);
+    const cur = np(sel);
+    const dur = Number(cur.duration) || 0;
+    const pos = cur.pos;
     bar.style.width = `${dur ? (pos / dur) * 100 : 0}%`;
     lbl.textContent = mmss(pos);
+  }
+
+
+  // ----- Spotify: zoeken en bladeren, afspelen op de Sonos -----
+  const ICON_SEARCH = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  const ICON_PLAY_S = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>';
+  const ICON_BACK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
+
+  function spotifyPane(grp) {
+    const st = S.spotify || {};
+    if (!st.configured) {
+      return `<div class="empty"><strong>Spotify is nog niet ingesteld</strong>
+        <p class="muted">Maak op developer.spotify.com een app aan (met je Premium-account), voeg als Redirect URI <code>${esc(st.redirectUri || 'http://127.0.0.1:8090/callback')}</code> toe en zet de Client ID in het project als <code>SPOTIFY_CLIENT_ID</code>. Zie de README.</p></div>`;
+    }
+    if (!st.connected) {
+      return `<div class="empty connect">
+        <strong>Koppel je Spotify-account</strong>
+        <ol class="steps">
+          <li>Klik op <em>Inloggen bij Spotify</em> en geef toestemming.</li>
+          <li>Spotify stuurt je daarna naar een pagina die <em>niet laadt</em> (adres begint met <code>http://127.0.0.1</code>). Dat hoort zo.</li>
+          <li>Kopieer het hele adres uit de adresbalk van dat tabblad en plak het hieronder.</li>
+        </ol>
+        <div class="connect-row">
+          <button type="button" class="btn primary" data-act="sp-auth">${SP.busy ? 'Even geduld…' : 'Inloggen bij Spotify'}</button>
+        </div>
+        <div class="connect-row">
+          <input id="sp-cb" class="field" type="url" inputmode="url" autocomplete="off" placeholder="http://127.0.0.1:8090/callback?code=…" value="${esc(ui.cb)}" aria-label="Adres na het inloggen">
+          <button type="button" class="btn" data-act="sp-finish">Koppelen</button>
+        </div>
+        ${SP.error ? `<p class="err">${esc(SP.error)}</p>` : ''}
+      </div>`;
+    }
+
+    const sonosOk = S.sonos && S.sonos.status === 'online';
+    const warn = sonosOk ? '' : `<p class="err">Afspelen kan nu niet: het dashboard bereikt de Sonos-speakers niet rechtstreeks${S.sonos && S.sonos.error ? ` (${esc(S.sonos.error)})` : ''}.</p>`;
+    const search = `<form class="search" data-form="sp-search" role="search">
+        <span class="search-ico">${ICON_SEARCH}</span>
+        <input id="sp-q" class="field" type="search" enterkeyhint="search" autocomplete="off" placeholder="Zoek nummers, artiesten, albums of playlists" value="${esc(ui.q)}" aria-label="Zoeken in Spotify">
+      </form>`;
+    const foot = `<p class="attrib">Muziekgegevens en afbeeldingen van Spotify${st.user ? ` · ingelogd als ${esc(st.user)}` : ''} · <button type="button" class="linkbtn" data-act="sp-disconnect">Ontkoppelen</button></p>`;
+
+    let body = '';
+    if (ui.detail) body = spDetail();
+    else if (ui.q.trim()) body = spResults();
+    else body = spHome();
+    return `${warn}${search}${body}${foot}`;
+  }
+
+  function tile(it) {
+    return `<button type="button" class="src" data-act="sp-open" data-kind="${esc(it.kind)}" data-id="${esc(it.id)}">
+      <div class="src-art ${it.kind === 'artist' ? 'round-art' : ''}" style="--h:${hue(it.name)}">${it.image ? `<img class="art-img" src="${esc(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}<span>${esc((it.name || '?').charAt(0).toUpperCase())}</span></div>
+      <strong>${esc(it.name)}</strong>${it.sub ? `<span>${esc(it.sub)}</span>` : ''}
+    </button>`;
+  }
+  const hue = (s) => { let h = 0; for (const c of String(s || '')) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+
+  function trackRows(tracks, numbered) {
+    if (!tracks || !tracks.length) return '<p class="muted">Geen nummers.</p>';
+    return `<div class="tracks">${tracks.map((t, i) => `
+      <button type="button" class="trk" data-act="spf-play" data-uri="${esc(t.uri)}" data-name="${esc(t.name)}">
+        ${numbered ? `<span class="trk-n">${i + 1}</span>` : `<span class="trk-img" style="--h:${hue(t.name)}">${t.image ? `<img class="art-img" src="${esc(t.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>`}
+        <span class="trk-t"><strong>${esc(t.name)}</strong><span>${esc(t.sub || '')}${t.album && !numbered ? ` · ${esc(t.album)}` : ''}</span></span>
+        <span class="trk-d">${t.duration ? mmss(t.duration) : ''}</span>
+        <span class="trk-p" aria-hidden="true">${ICON_PLAY_S}</span>
+      </button>`).join('')}</div>`;
+  }
+
+  function spHome() {
+    if (!SP.mine && !SP.error) loadMine();
+    if (SP.error && !SP.mine) return `<p class="err">${esc(SP.error)}</p>`;
+    if (!SP.mine) return '<p class="muted">Je playlists laden…</p>';
+    const liked = { kind: 'liked', id: 'liked', name: 'Opgeslagen nummers', sub: 'Jouw bibliotheek', image: null };
+    return `<h3 class="sec">Jouw playlists</h3><div class="src-grid">${tile(liked)}${SP.mine.map(tile).join('')}</div>`;
+  }
+
+  function spResults() {
+    if (SP.searching && !SP.results) return '<p class="muted">Zoeken…</p>';
+    if (SP.error) return `<p class="err">${esc(SP.error)}</p>`;
+    const r = SP.results;
+    if (!r) return '';
+    const none = !r.tracks.length && !r.albums.length && !r.artists.length && !r.playlists.length;
+    if (none) return `<p class="muted">Niets gevonden voor "${esc(ui.q)}".</p>`;
+    return `
+      ${r.tracks.length ? `<h3 class="sec">Nummers</h3>${trackRows(r.tracks.slice(0, 6))}` : ''}
+      ${r.artists.length ? `<h3 class="sec">Artiesten</h3><div class="src-grid">${r.artists.map(tile).join('')}</div>` : ''}
+      ${r.albums.length ? `<h3 class="sec">Albums</h3><div class="src-grid">${r.albums.map(tile).join('')}</div>` : ''}
+      ${r.playlists.length ? `<h3 class="sec">Playlists</h3><div class="src-grid">${r.playlists.map(tile).join('')}</div>` : ''}`;
+  }
+
+  function spDetail() {
+    const d = SP.detail;
+    const back = `<button type="button" class="btn sm back" data-act="sp-back">${ICON_BACK} Terug</button>`;
+    if (SP.detailLoading || !d) return `${back}<p class="muted">Laden…</p>`;
+    if (d.error) return `${back}<p class="err">${esc(d.error)}</p>`;
+    const it = d.item || {};
+    const playAll = it.kind === 'liked' ? '' : `<button type="button" class="btn primary" data-act="spf-play" data-uri="${esc(it.uri)}" data-name="${esc(it.name)}">${ICON_PLAY_S} ${it.kind === 'artist' ? 'Populaire nummers afspelen' : 'Alles afspelen'}</button>`;
+    return `${back}
+      <div class="det-head">
+        <div class="src-art det-art ${it.kind === 'artist' ? 'round-art' : ''}" style="--h:${hue(it.name)}">${it.image ? `<img class="art-img" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}<span>${esc((it.name || '?').charAt(0).toUpperCase())}</span></div>
+        <div class="det-t">
+          <span class="muted">${{ album: 'Album', playlist: 'Playlist', artist: 'Artiest', liked: 'Bibliotheek' }[it.kind] || ''}</span>
+          <h3>${esc(it.name || '')}</h3>
+          <span class="muted">${esc(it.sub || '')}</span>
+          <div class="det-actions">${playAll}${it.url ? `<a class="linkbtn" href="${esc(it.url)}" target="_blank" rel="noopener">Open in Spotify</a>` : ''}</div>
+        </div>
+      </div>
+      ${d.albums ? `<h3 class="sec">Albums en singles</h3><div class="src-grid">${d.albums.map(tile).join('')}</div>` : trackRows(d.tracks, it.kind === 'album')}`;
+  }
+
+  async function loadMine() {
+    if (SP.loadingMine) return;
+    SP.loadingMine = true;
+    try { SP.mine = (await api('GET', '/api/spotify/playlists')).playlists; SP.error = null; } catch (e) { SP.error = e.message; } finally { SP.loadingMine = false; schedule(); }
+  }
+
+  let searchSeq = 0;
+  async function runSearch() {
+    const q = ui.q.trim();
+    if (!q) { SP.results = null; schedule(); return; }
+    const seq = ++searchSeq;
+    SP.searching = true; SP.error = null; schedule();
+    try {
+      const r = await api('GET', `/api/spotify/search?q=${encodeURIComponent(q)}`);
+      if (seq === searchSeq) SP.results = r;
+    } catch (e) {
+      if (seq === searchSeq) SP.error = e.message;
+    } finally {
+      if (seq === searchSeq) { SP.searching = false; schedule(); }
+    }
+  }
+
+  async function openDetail(kind, id) {
+    ui.detail = { kind, id };
+    SP.detail = null; SP.detailLoading = true; schedule();
+    try { SP.detail = await api('GET', `/api/spotify/detail/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`); } catch (e) { SP.detail = { error: e.message }; }
+    SP.detailLoading = false; schedule();
+  }
+
+  async function spotifyAction(act, el) {
+    if (act === 'sp-auth') {
+      // Het venster meteen openen (anders blokkeert de browser het), daarna het adres invullen.
+      const w = window.open('about:blank', '_blank');
+      SP.busy = true; SP.error = null; render();
+      try {
+        const { url } = await api('POST', '/api/spotify/auth');
+        if (w) w.location.href = url; else location.href = url;
+      } catch (e) { if (w) w.close(); SP.error = e.message; }
+      SP.busy = false; render();
+    } else if (act === 'sp-finish') {
+      const v = (document.getElementById('sp-cb') || {}).value || ui.cb;
+      try {
+        S.spotify = await api('POST', '/api/spotify/callback', { url: v });
+        ui.cb = ''; SP.error = null; SP.mine = null;
+        toast('Spotify is gekoppeld');
+      } catch (e) { SP.error = e.message; }
+      render();
+    } else if (act === 'sp-disconnect') {
+      S.spotify = await api('POST', '/api/spotify/disconnect');
+      SP.mine = null; SP.results = null; ui.detail = null; render();
+    } else if (act === 'sp-open') {
+      openDetail(el.dataset.kind, el.dataset.id);
+    } else if (act === 'sp-back') {
+      ui.detail = null; SP.detail = null; render();
+    }
   }
 
   async function loadSources() {
@@ -590,7 +795,8 @@
       try { localStorage.setItem('td-speaker', id); } catch (e) { /* geen opslag */ }
       render();
     } else if (act === 'sp-play') {
-      const next = !d.caps.speaker_playing;
+      const next = !np(d).playing;
+      ui.optimistic[np(d).groupKey] = { playing: next, until: Date.now() + 5000 };
       groupOf(d).forEach((x) => { x.caps.speaker_playing = next; markPos(x.id); });
       render();
       await setCap(id, 'speaker_playing', next);
@@ -621,6 +827,18 @@
       ui.srcTab = el.dataset.kind; render();
     } else if (act === 'src-refresh') {
       M.favorites = null; M.playlists = null; loadSources();
+    } else if (act === 'spf-play') {
+      const sel = selectedSpeaker();
+      el.classList.add('busy');
+      try {
+        await api('POST', '/api/music/spotify', { speakerId: sel.id, uri: el.dataset.uri });
+        ui.optimistic[np(sel).groupKey] = { playing: true, until: Date.now() + 5000 };
+        toast(`${el.dataset.name || 'Muziek'} speelt op ${groupOf(sel).map(shortName).join(' + ')}`);
+      } finally {
+        el.classList.remove('busy');
+      }
+    } else if (['sp-auth', 'sp-finish', 'sp-disconnect', 'sp-open', 'sp-back'].includes(act)) {
+      await spotifyAction(act, el);
     } else if (act === 'sp-source') {
       const sel = selectedSpeaker();
       const list = el.dataset.kind === 'favorite' ? M.favorites : M.playlists;
@@ -634,6 +852,29 @@
       }
     }
   }
+
+  // Zoekveld en koppelveld: waarde bewaren zodat hertekenen niets wist.
+  let searchTimer;
+  document.addEventListener('input', (ev) => {
+    if (ev.target.id === 'sp-q') {
+      ui.q = ev.target.value;
+      ui.detail = null;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(runSearch, 450);
+      if (!ui.q.trim()) { SP.results = null; schedule(); }
+    } else if (ev.target.id === 'sp-cb') {
+      ui.cb = ev.target.value;
+    }
+  });
+  document.addEventListener('submit', (ev) => {
+    if (ev.target.dataset.form === 'sp-search') {
+      ev.preventDefault();
+      clearTimeout(searchTimer);
+      runSearch();
+      const q = document.getElementById('sp-q');
+      if (q) q.blur(); // toetsenbord dicht op tablet en telefoon
+    }
+  });
 
   // Volumeschuif: tijdens het slepen niet hertekenen, bij loslaten versturen.
   document.addEventListener('pointerdown', (ev) => { if (ev.target.matches('input[data-vol]')) ui.sliding = true; });
@@ -656,7 +897,10 @@
   });
   document.addEventListener('pointerup', () => { if (ui.sliding) setTimeout(() => { ui.sliding = false; }, 300); });
   // Kapotte albumhoes verbergen, het muzieknootje blijft dan zichtbaar.
-  document.addEventListener('error', (ev) => { if (ev.target.classList && ev.target.classList.contains('art-img')) ev.target.remove(); }, true);
+  document.addEventListener('error', (ev) => {
+    const t = ev.target;
+    if (t.classList && t.classList.contains('art-img')) { badArt.add(t.getAttribute('src')); t.remove(); }
+  }, true);
 
   // ---------- klikken ----------
   document.addEventListener('click', async (ev) => {
@@ -687,7 +931,7 @@
 
     const act = el.dataset.act;
     try {
-      if (act.startsWith('sp-') || act.startsWith('src-')) {
+      if (act.startsWith('sp-') || act.startsWith('spf-') || act.startsWith('src-')) {
         await musicAction(act, el);
       } else if (act === 'expand') {
         ui.expanded[el.dataset.zone] = !ui.expanded[el.dataset.zone];
@@ -741,4 +985,5 @@
   setInterval(updateProgress, 1000);
   api('GET', '/api/state').then((st) => { checkVersion(st.version); Object.assign(S, st); render(); }).catch(() => {});
   connect();
+  if (location.hash === '#muziek') { const t = document.querySelector('[data-tab="muziek"]'); if (t) t.click(); history.replaceState(null, '', '/'); }
 })();

@@ -7,6 +7,8 @@ const http = require('http');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const { HomeyConnection } = require('./homey');
+const { SonosLocal } = require('./sonos');
+const { SpotifyClient } = require('./spotify');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOMEY_ADDRESS = (process.env.HOMEY_ADDRESS || '').replace(/\/$/, '');
@@ -43,6 +45,18 @@ if (!MOCK && (!HOMEY_ADDRESS || !HOMEY_TOKEN)) {
   process.exit(1);
 }
 
+// Sonos: waar zoeken naar de speakers (één gevonden speaker kent de rest).
+const list = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+const homeySubnet = /^https?:\/\/(\d+\.\d+\.\d+)\.\d+/.exec(HOMEY_ADDRESS);
+const SONOS_HOSTS = list(process.env.SONOS_HOSTS);
+const SONOS_SUBNETS = list(process.env.SONOS_SUBNETS).length
+  ? list(process.env.SONOS_SUBNETS)
+  : [...new Set(['192.168.1.0/24', homeySubnet ? `${homeySubnet[1]}.0/24` : null].filter(Boolean))];
+
+// Spotify (persoonlijke app, PKCE; er is geen Client Secret nodig)
+const SPOTIFY_CLIENT_ID = (process.env.SPOTIFY_CLIENT_ID || '').trim();
+const SPOTIFY_REDIRECT_URI = (process.env.SPOTIFY_REDIRECT_URI || 'http://127.0.0.1:8090/callback').trim();
+
 // ---------- instellingen (thema, indeling) ----------
 const DEFAULT_SETTINGS = { theme: 'light' };
 function readSettings() {
@@ -69,6 +83,13 @@ const homey = MOCK
   ? new (require('./mock').MockHomey)()
   : new HomeyConnection({ address: HOMEY_ADDRESS, token: HOMEY_TOKEN });
 
+const sonos = MOCK
+  ? new (require('./mock').MockSonos)(homey)
+  : new SonosLocal({ homey, hosts: SONOS_HOSTS, subnets: SONOS_SUBNETS, spotifySn: process.env.SONOS_SPOTIFY_SN || null });
+const spotify = MOCK && process.env.SPOTIFY_MOCK === '1'
+  ? new (require('./mock').MockSpotify)()
+  : new SpotifyClient({ clientId: SPOTIFY_CLIENT_ID, redirectUri: SPOTIFY_REDIRECT_URI, dataDir: DATA_DIR });
+
 function detectRoles() {
   const devs = Object.values(homey.devices);
   const byName = (n) => n && devs.find((d) => d.name.toLowerCase() === n.toLowerCase());
@@ -87,7 +108,7 @@ function detectRoles() {
 }
 
 function fullState() {
-  return { ...homey.snapshot(), roles: detectRoles(), settings, version: VERSION };
+  return { ...homey.snapshot(), roles: detectRoles(), settings, version: VERSION, sonos: sonos.snapshot(), spotify: spotify.status() };
 }
 
 // ---------- HTTP ----------
@@ -162,10 +183,43 @@ app.post('/api/music/ungroup', wrap(async (req, res) => {
   res.json(await homey.ungroupSpeakers(ids || null));
 }));
 
+// Albumhoes: eerst rechtstreeks van de Sonos, anders via Homey.
 app.get('/api/art/:id', wrap(async (req, res) => {
-  const art = await homey.albumArt(req.params.id);
+  let art;
+  try { art = await sonos.albumArt(req.params.id); } catch (e) { art = await homey.albumArt(req.params.id); }
   res.set('Content-Type', art.type).set('Cache-Control', 'private, max-age=86400').send(art.body);
 }));
+
+app.post('/api/music/spotify', wrap(async (req, res) => {
+  const { speakerId, uri } = req.body || {};
+  if (typeof speakerId !== 'string' || typeof uri !== 'string') return res.status(400).json({ error: 'speakerId en uri zijn nodig' });
+  await sonos.playSpotify(speakerId, uri);
+  res.json({ ok: true });
+}));
+
+// ---------- Spotify ----------
+const spotifyChanged = () => broadcast({ type: 'spotify', spotify: spotify.status() });
+app.get('/api/spotify/status', (req, res) => res.json(spotify.status()));
+app.post('/api/spotify/auth', wrap(async (req, res) => res.json({ url: spotify.startAuth() })));
+app.post('/api/spotify/callback', wrap(async (req, res) => {
+  const st = await spotify.finishAuth((req.body || {}).url);
+  spotifyChanged();
+  res.json(st);
+}));
+// Voor als de terugverwijzing ooit rechtstreeks bij het dashboard uitkomt (bijvoorbeeld via https).
+app.get('/callback', wrap(async (req, res) => {
+  await spotify.finishAuth(`http://local${req.originalUrl}`);
+  spotifyChanged();
+  res.redirect('/#muziek');
+}));
+app.post('/api/spotify/disconnect', wrap(async (req, res) => {
+  spotify.disconnect();
+  spotifyChanged();
+  res.json(spotify.status());
+}));
+app.get('/api/spotify/search', wrap(async (req, res) => res.json(await spotify.search(req.query.q))));
+app.get('/api/spotify/playlists', wrap(async (req, res) => res.json(await spotify.myPlaylists())));
+app.get('/api/spotify/detail/:kind/:id', wrap(async (req, res) => res.json(await spotify.detail(req.params.kind, req.params.id))));
 
 app.get('/api/settings', (req, res) => res.json(settings));
 app.put('/api/settings', (req, res) => {
@@ -209,10 +263,13 @@ homey.on('capability', (c) => broadcast({ type: 'cap', ...c }));
 homey.on('device', (d) => broadcast({ type: 'device', device: d }));
 homey.on('reload', () => broadcast({ type: 'state', state: fullState() }));
 homey.on('status', (status) => broadcast({ type: 'status', status, error: homey.lastError }));
+sonos.on('change', (snap) => broadcast({ type: 'sonos', sonos: snap }));
 
 server.listen(PORT, () => {
   console.log(`Thuis Dashboard ${VERSION.version} (build ${VERSION.build || '-'}, ${VERSION.shortSha || 'lokaal'}) draait op poort ${PORT}`);
   homey.start();
+  // Sonos pas zoeken als Homey de speakers kent (voor het koppelen van namen).
+  setTimeout(() => sonos.start(), MOCK ? 500 : 4000);
 });
 
 process.on('SIGTERM', () => server.close(() => process.exit(0)));

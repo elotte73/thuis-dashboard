@@ -2,14 +2,16 @@
 
 Eigen dashboard voor de Homey Pro. Draait als container op de Synology NAS en praat lokaal met Homey. Er is geen cloud en geen abonnement voor nodig.
 
-**Versie 2** bevat:
+**Versie 2.2** bevat:
 - **Overzicht:** energie nu (net, zon, batterij, huis, vandaag), de thermostaat met plus en min, lampen per ruimte (ook per lamp) en screens per ruimte. Plus snelknoppen: alle lampen aan of uit, screens open of dicht.
 - **Energie:** zes kerncijfers, een grafiek van verbruik en zon per uur, de thuisbatterij, de zonnepanelen en de meterstanden.
-- **Muziek:** je Sonos-speakers via Homey. Je ziet wat er speelt (met albumhoes), kunt afspelen, pauzeren, overslaan, shuffle en herhalen gebruiken, het volume per speaker regelen en speakers samenvoegen ("Overal tegelijk") of losmaken. Onder "Kies wat er speelt" staan je Sonos-favorieten en Sonos-afspeellijsten; één tik speelt ze af op de gekozen speaker of groep. Op het Overzicht zie je wat er nu speelt.
+- **Muziek:** je Sonos-speakers. Het dashboard praat rechtstreeks met de speakers op je netwerk voor wat er speelt (actueel, met albumhoes) en via Homey voor de bediening. Je ziet wat er speelt, kunt afspelen, pauzeren, overslaan, shuffle en herhalen gebruiken, het volume per speaker regelen en speakers samenvoegen ("Overal tegelijk") of losmaken. Onder "Kies wat er speelt" staan je Sonos-favorieten en Sonos-afspeellijsten; één tik speelt ze af op de gekozen speaker of groep. Op het Overzicht zie je wat er nu speelt.
 - **Licht/donker**, onthouden op de NAS.
 - Werkt op een tablet, telefoon en pc. Op de telefoon kun je hem op je beginscherm zetten als app.
 
-**Spotify en radio:** voeg in de Sonos-app een Spotify-playlist, album of radiozender toe aan je **Sonos-favorieten**. Daarna verschijnt hij in het dashboard (druk op Vernieuwen).
+- **Spotify:** zoeken naar nummers, artiesten, albums en playlists, door je eigen playlists en opgeslagen nummers bladeren, en alles met één tik afspelen op de gekozen Sonos-speaker of groep.
+
+**Radio en snelkoppelingen:** zet een radiozender of vaste playlist bij je **Sonos-favorieten** in de Sonos-app. Hij staat dan onder Favorieten (druk op Vernieuwen).
 
 Camera's, agenda en de bewerkmodus volgen in versie 3.
 
@@ -52,6 +54,19 @@ Container Manager → Project → `thuis-dashboard` → **Actie** → **Bouwen**
 
 ---
 
+### 5. Spotify koppelen (eenmalig)
+Volgens de regels van Spotify voor persoonlijke apps. Je hebt **Spotify Premium** nodig voor het account dat de app maakt.
+
+1. Ga naar developer.spotify.com/dashboard, log in met **je eigen Premium-account** en kies **Create app**.
+2. Vul een naam in (bijvoorbeeld "Thuis Dashboard") en een korte omschrijving.
+3. Zet bij **Redirect URIs** precies: `http://127.0.0.1:8090/callback` en klik op **Add**.
+4. Vink bij de API's **Web API** aan en sla op.
+5. Open de app en kopieer de **Client ID**. De Client Secret heb je niet nodig; deel die met niemand.
+6. Zet de Client ID in het project bij `SPOTIFY_CLIENT_ID` (Container Manager → Project → Stoppen → Bewerken → Opslaan → Actie → Bouwen).
+7. In het dashboard: **Muziek → Kies wat er speelt → Spotify → Inloggen bij Spotify**. Na het inloggen opent een pagina die niet laadt. Kopieer het adres uit de adresbalk, plak het in het dashboard en klik **Koppelen**.
+
+De koppeling wordt alleen op de NAS bewaard (`data/spotify.json`). **Ontkoppelen** onder de zoekresultaten verwijdert hem weer. Wil je dat iemand anders in huis ook inlogt, zet die persoon dan bij **User Management** van de Spotify-app (maximaal 5).
+
 ## Op de tablet en telefoon
 - **Android-tablet aan de muur:** gebruik Fully Kiosk Browser met als startadres `http://192.168.1.5:8090`.
 - **Telefoon:** open het adres in de browser en kies **Zet op beginscherm**.
@@ -67,6 +82,9 @@ Container Manager → Project → `thuis-dashboard` → **Actie** → **Bouwen**
 | Geen grafiek per uur | De sleutel mist **Logs weergeven**. Maak een nieuwe sleutel met dat recht. |
 | Bij Muziek staat "Homey weigert dit" | De sleutel mist **Flows weergeven** en **Flows starten**. Maak een nieuwe sleutel met die rechten erbij en zet hem in het project. |
 | Geen favorieten bij Muziek | Voeg in de Sonos-app favorieten toe en druk op **Vernieuwen**. |
+| "Het dashboard bereikt de Sonos-speakers niet" | De NAS moet de speakers op poort 1400 kunnen bereiken. Staan ze op een ander netwerk dan 192.168.1.x, vul dan `SONOS_SUBNETS` in (bijvoorbeeld `192.168.30.0/24`). Kijk in het logboek bij `[sonos]`. |
+| Spotify: "Spotify weigert dit" | De eigenaar van de Spotify-app heeft geen Premium, of je logt in met een account dat niet bij User Management staat. |
+| Spotify-muziek start niet op de Sonos | Controleer of Spotify gekoppeld is in de Sonos-app en of daar hetzelfde account aan hangt. |
 
 ---
 
