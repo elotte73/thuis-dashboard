@@ -218,4 +218,37 @@ class MockSpotify {
   }
 }
 
-module.exports = { MockHomey, MockSonos, MockSpotify };
+// Nep-agenda's (CAL_MOCK=1)
+class MockCalendars {
+  constructor(family) { this.family = family; this.extra = []; this.cache = new Map(); }
+  keyUploaded() { return true; }
+  serviceEmail() { return 'dashboard@thuis-dashboard-123.iam.gserviceaccount.com'; }
+  saveKey() { return this.serviceEmail(); }
+  async events(from, to) {
+    const { addDays } = require('./family');
+    const ev = [];
+    const add = (offset, time, title, who, dur = 60) => {
+      const d = addDays(from, offset);
+      if (d > to) return;
+      if (!time) { ev.push({ id: `${who}-${d}-${title}`, cal: who, who, title, allDay: true, start: d, end: d, editable: who !== 'afval' }); return; }
+      const [h, m] = time.split(':').map(Number);
+      const end = `${String(h + Math.floor((m + dur) / 60)).padStart(2, '0')}:${String((m + dur) % 60).padStart(2, '0')}`;
+      ev.push({ id: `${who}-${d}-${time}`, cal: who, who, title, allDay: false, start: `${d}T${time}:00+01:00`, end: `${d}T${end}:00+01:00`, editable: true });
+    };
+    add(0, '08:30', 'School', 'joost', 390); add(0, '19:30', 'Yoga', 'pauline'); add(0, '20:00', 'Overleg aannemer', 'erik', 30);
+    add(1, null, 'GFT-afval', 'afval'); add(1, '10:00', 'Tandarts', 'erik'); add(1, '15:15', 'Zwemles', 'joost', 45); add(1, '19:00', 'Etentje met vrienden', 'samen', 150);
+    add(2, '09:00', 'Voetbal', 'joost', 90); add(2, '14:00', 'Verjaardag oma', 'samen', 180);
+    add(3, null, 'Papier', 'afval'); add(4, '18:30', 'Sportschool', 'erik', 90); add(5, '10:00', 'Kapper', 'pauline', 45);
+    ev.push(...this.extra.filter((e) => e.start.slice(0, 10) >= from && e.start.slice(0, 10) <= to));
+    return { events: ev.sort((a, b) => String(a.start).localeCompare(String(b.start))), errors: [] };
+  }
+  async createEvent(b) {
+    const start = b.from ? `${b.date}T${b.from}:00+01:00` : b.date;
+    this.extra.push({ id: `x${Date.now()}`, cal: b.who, who: b.who, title: b.title, allDay: !b.from, start, end: start, editable: true });
+    return { id: 'x' };
+  }
+  async deleteEvent(who, id) { this.extra = this.extra.filter((e) => e.id !== id); }
+  async check() { return { erik: { ok: true, message: 'Gekoppeld' }, pauline: { ok: true, message: 'Gekoppeld' }, samen: { ok: true, message: 'Gekoppeld' }, joost: { ok: true, message: 'Gekoppeld' }, afval: { ok: false, message: 'Niet ingevuld' } }; }
+}
+
+module.exports = { MockHomey, MockSonos, MockSpotify, MockCalendars };

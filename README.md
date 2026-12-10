@@ -2,10 +2,17 @@
 
 Eigen dashboard voor de Homey Pro. Draait als container op de Synology NAS en praat lokaal met Homey. Er is geen cloud en geen abonnement voor nodig.
 
-**Versie 2.4** bevat:
+**Versie 3.0** bevat:
 - **Overzicht:** energie nu (net, zon, batterij, huis, vandaag), de thermostaat met plus en min, lampen per ruimte (ook per lamp) en screens per ruimte. Plus snelknoppen: alle lampen aan of uit, screens open of dicht.
 - **Energie:** zes kerncijfers, een grafiek van verbruik en zon per uur, de thuisbatterij, de zonnepanelen en de meterstanden.
 - **Muziek:** je Sonos-speakers. Het dashboard praat rechtstreeks met de speakers op je netwerk voor wat er speelt (actueel, met albumhoes) en via Homey voor de bediening. Je ziet wat er speelt, kunt afspelen, pauzeren, overslaan, shuffle en herhalen gebruiken, het volume per speaker regelen en per speaker kiezen of hij meespeelt met de gekozen speaker (**+ Meespelen** / **✓ Speelt mee** / **Los**). Onder "Kies wat er speelt" staan je Sonos-favorieten en Sonos-afspeellijsten. Een favoriet met een Spotify-playlist of -album erachter open je met één tik om alle nummers te zien (Spotify moet gekoppeld zijn); radiozenders spelen meteen af. Op het Overzicht zie je wat er nu speelt.
+- **Gezin:** een gezinsplanner voor Erik, Pauline en Joost.
+  - Eén agenda met de Google-agenda's van iedereen (lezen en schrijven) en de afvalkalender, met een kleur per persoon en een filter per persoon.
+  - Taken met punten. Taken van Joost wachten op goedkeuring van een ouder voordat de punten erbij komen.
+  - Ochtend- en avondroutines met stappen en een bonus als alles af is.
+  - Spaardoelen, weekmenu, lijsten (boodschappen, verlanglijst, inpaklijst of eigen lijsten) en briefjes.
+  - Een eigen pagina per persoon (dag- of weekweergave), en voor Joost een pagina in game-stijl met missies, XP, levels, een reeks en achievements.
+  - **+ Nieuw** voor afspraken, taken, routines, spaardoelen en lijsten, en **Instellingen** (tandwiel) voor agenda's, punten, taken, profielkleuren en de pincode.
 - **Licht/donker**, onthouden op de NAS.
 - Werkt op een tablet, telefoon en pc. Op de telefoon kun je hem op je beginscherm zetten als app.
 
@@ -13,7 +20,7 @@ Eigen dashboard voor de Homey Pro. Draait als container op de Synology NAS en pr
 
 **Radio en snelkoppelingen:** zet een radiozender of vaste playlist bij je **Sonos-favorieten** in de Sonos-app. Hij staat dan onder Favorieten (druk op Vernieuwen).
 
-Camera's, agenda en de bewerkmodus volgen in versie 3.
+Recepten (Leuke Recepten), camera's en de bewerkmodus volgen later.
 
 ---
 
@@ -66,6 +73,14 @@ Volgens de regels van Spotify voor persoonlijke apps. Je hebt **Spotify Premium*
 7. In het dashboard: **Muziek → Kies wat er speelt → Spotify → Inloggen bij Spotify**. Na het inloggen opent een pagina die niet laadt. Kopieer het adres uit de adresbalk, plak het in het dashboard en klik **Koppelen**.
 
 De koppeling wordt alleen op de NAS bewaard (in het volume `dashboard-data`, bestand `spotify.json`). **Ontkoppelen** onder de zoekresultaten verwijdert hem weer. Wil je dat iemand anders in huis ook inlogt, zet die persoon dan bij **User Management** van de Spotify-app (maximaal 5).
+
+### 6. Google-agenda's en afvalkalender koppelen (eenmalig)
+1. Maak in Google Cloud (console.cloud.google.com) een project, zet de **Google Calendar API** aan en maak een **serviceaccount** met een **JSON-sleutel**.
+2. Deel elke agenda (Erik, Pauline, Erik en Pauline, Joost) vanuit het eigen account met het e-mailadres van het serviceaccount, met **Wijzigingen aanbrengen in afspraken**.
+3. In het dashboard: **Gezin → tandwiel → Agenda's**. Kies het JSON-bestand, vul de agenda-ID's in (voor een hoofdagenda het Gmail-adres) en de iCal-link van de afvalkalender. Klik **Controleren** en **Opslaan**.
+4. Stel bij **Pincode** een pincode in, zodat alleen ouders instellingen, nieuwe items en goedkeuren kunnen doen.
+
+De sleutel staat alleen in de opslag van de container op de NAS (`google-key.json`) en komt niet in de browser.
 
 ## Op de tablet en telefoon
 - **Android-tablet aan de muur:** gebruik Fully Kiosk Browser met als startadres `http://192.168.1.5:8090`.

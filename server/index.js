@@ -9,6 +9,8 @@ const { WebSocketServer } = require('ws');
 const { HomeyConnection } = require('./homey');
 const { SonosLocal } = require('./sonos');
 const { SpotifyClient } = require('./spotify');
+const { FamilyStore, today: familyToday, addDays } = require('./family');
+const { Calendars } = require('./calendars');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOMEY_ADDRESS = (process.env.HOMEY_ADDRESS || '').replace(/\/$/, '');
@@ -111,6 +113,11 @@ const sonos = MOCK
 const spotify = MOCK && process.env.SPOTIFY_MOCK === '1'
   ? new (require('./mock').MockSpotify)()
   : new SpotifyClient({ clientId: SPOTIFY_CLIENT_ID, redirectUri: SPOTIFY_REDIRECT_URI, dataDir: DATA_DIR });
+
+const family = new FamilyStore({ dataDir: DATA_DIR });
+const calendars = MOCK && process.env.CAL_MOCK === '1'
+  ? new (require('./mock').MockCalendars)(family)
+  : new Calendars({ dataDir: DATA_DIR, family });
 
 function detectRoles() {
   const devs = Object.values(homey.devices);
@@ -269,6 +276,89 @@ app.get('/api/spotify/search', wrap(async (req, res) => res.json(await spotify.s
 app.get('/api/spotify/playlists', wrap(async (req, res) => res.json(await spotify.myPlaylists())));
 app.get('/api/spotify/detail/:kind/:id', wrap(async (req, res) => res.json(await spotify.detail(req.params.kind, req.params.id))));
 
+// ---------- Gezin ----------
+const pinOf = (req) => req.get('x-pin-token') || '';
+const famState = (date) => ({ ...family.snapshot(date, { keyUploaded: calendars.keyUploaded() }), pending: family.pending(), serviceEmail: calendars.serviceEmail() });
+app.get('/api/family', (req, res) => res.json(famState(req.query.date)));
+app.post('/api/pin/verify', wrap(async (req, res) => res.json({ token: family.verifyPin((req.body || {}).pin) })));
+
+app.post('/api/family/tasks/:id/toggle', wrap(async (req, res) => res.json({ result: family.toggleTask(req.params.id, (req.body || {}).date || familyToday()) })));
+app.post('/api/family/tasks/:id/approve', wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  const { date, ok = true } = req.body || {};
+  family.approveTask(req.params.id, date, ok !== false);
+  res.json({ ok: true });
+}));
+app.post('/api/family/routines/:id/step', wrap(async (req, res) => {
+  const { stepId, date } = req.body || {};
+  res.json(family.toggleStep(req.params.id, String(stepId || ''), date || familyToday()));
+}));
+
+// Nieuw item (beschermd met de pincode)
+app.post('/api/family/items', wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  const b = req.body || {};
+  const who = Array.isArray(b.who) ? b.who : [b.who];
+  if (!who.length || !who[0]) return res.status(400).json({ error: 'Kies voor wie het is' });
+  const made = [];
+  if (b.type === 'afspraak') {
+    // Voor meerdere personen tegelijk: één keer in de gezamenlijke agenda in plaats van dubbel
+    const target = who.length > 1 && family.data.calendars.samen ? ['samen'] : who;
+    for (const w of target) made.push(await calendars.createEvent({ ...b, who: w }));
+  } else if (b.type === 'taak') {
+    for (const w of who) made.push(family.createTask({ ...b, who: w }));
+  } else if (b.type === 'routine') {
+    for (const w of who) made.push(family.createRoutine({ ...b, who: w }));
+  } else if (b.type === 'spaardoel') {
+    for (const w of who) made.push(family.createGoal({ ...b, who: w }));
+  } else if (b.type === 'lijst') {
+    made.push(family.createList(b.title));
+  } else return res.status(400).json({ error: 'Onbekend soort' });
+  res.json({ ok: true, made });
+}));
+app.delete('/api/family/:kind/:id', wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  family.remove(req.params.kind, req.params.id);
+  res.json({ ok: true });
+}));
+app.post('/api/family/goals/:id/redeem', wrap(async (req, res) => { family.requirePin(pinOf(req)); family.redeemGoal(req.params.id); res.json({ ok: true }); }));
+
+app.put('/api/family/menu', wrap(async (req, res) => { const { date, dish, cook } = req.body || {}; family.setMenu(date, dish, cook); res.json({ ok: true }); }));
+app.post('/api/family/lists/:id/items', wrap(async (req, res) => { family.addItems(req.params.id, (req.body || {}).text); res.json({ ok: true }); }));
+app.post('/api/family/lists/:id/items/:item/toggle', wrap(async (req, res) => { family.toggleItem(req.params.id, req.params.item); res.json({ ok: true }); }));
+app.post('/api/family/lists/:id/clear', wrap(async (req, res) => { family.clearDone(req.params.id); res.json({ ok: true }); }));
+app.post('/api/family/notes', wrap(async (req, res) => { const { who, text } = req.body || {}; family.addNote(who, text); res.json({ ok: true }); }));
+app.delete('/api/family/notes/:id', wrap(async (req, res) => { family.remove('note', req.params.id); res.json({ ok: true }); }));
+
+app.put('/api/family/settings', wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  family.updateSettings(req.body || {});
+  calendars.cache && calendars.cache.clear && calendars.cache.clear();
+  res.json({ ok: true });
+}));
+app.post('/api/family/google-key', express.json({ limit: '32kb' }), wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  const email = calendars.saveKey((req.body || {}).json);
+  broadcast({ type: 'family' });
+  res.json({ ok: true, email });
+}));
+app.get('/api/family/calendars/check', wrap(async (req, res) => { family.requirePin(pinOf(req)); res.json(await calendars.check()); }));
+
+// Agenda: afspraken ophalen, toevoegen en verwijderen
+app.get('/api/agenda', wrap(async (req, res) => {
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : familyToday();
+  let to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : addDays(from, 6);
+  if (to < from) to = from;
+  if (to > addDays(from, 62)) to = addDays(from, 62);
+  res.json(await calendars.events(from, to));
+}));
+app.delete('/api/agenda/:who/:id', wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  await calendars.deleteEvent(req.params.who, req.params.id);
+  broadcast({ type: 'agenda' });
+  res.json({ ok: true });
+}));
+
 app.get('/api/settings', (req, res) => res.json(settings));
 app.put('/api/settings', (req, res) => {
   const next = { ...settings };
@@ -312,6 +402,7 @@ homey.on('device', (d) => broadcast({ type: 'device', device: d }));
 homey.on('reload', () => broadcast({ type: 'state', state: fullState() }));
 homey.on('status', (status) => broadcast({ type: 'status', status, error: homey.lastError }));
 sonos.on('change', (snap) => broadcast({ type: 'sonos', sonos: snap }));
+family.on('change', () => broadcast({ type: 'family' }));
 
 server.listen(PORT, () => {
   console.log(`Thuis Dashboard ${VERSION.version} (build ${VERSION.build || '-'}, ${VERSION.shortSha || 'lokaal'}) draait op poort ${PORT}`);

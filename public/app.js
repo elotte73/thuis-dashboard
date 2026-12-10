@@ -31,6 +31,7 @@
   const isLight = (d) => d.class === 'light' || d.virtualClass === 'light';
   const isCover = (d) => 'windowcoverings_state' in d.caps || 'windowcoverings_set' in d.caps;
 
+  window.tdToast = (m) => toast(m);
   function toast(msg) {
     const t = $('#toast');
     t.textContent = msg;
@@ -63,6 +64,7 @@
       else if (msg.type === 'device') { if (S.devices[msg.device.id]) Object.assign(S.devices[msg.device.id], msg.device); }
       else if (msg.type === 'status') { S.status = msg.status; S.error = msg.error; }
       else if (msg.type === 'settings') S.settings = msg.settings;
+      else if (msg.type === 'family' || msg.type === 'agenda') { if (window.Gezin) window.Gezin.onMessage(msg); return; }
       else if (msg.type === 'sonos') { S.sonos = msg.sonos; ui.sonosRx = Date.now(); }
       else if (msg.type === 'spotify') { S.spotify = msg.spotify; if (!msg.spotify.connected) { SP.mine = null; SP.results = null; } }
       schedule();
@@ -976,6 +978,7 @@
       });
       document.querySelectorAll('.tabpanel').forEach((p) => { p.hidden = p.id !== `tab-${ui.tab}`; });
       if (ui.tab === 'energie') loadHistory();
+      if (ui.tab === 'gezin' && window.Gezin) setTimeout(() => window.Gezin.show(), 0);
       ui.lastMusicHtml = null; ui.lastOvHtml = null;
       window.scrollTo(0, 0);
       render();
@@ -1046,5 +1049,6 @@
   setInterval(updateProgress, 1000);
   api('GET', '/api/state').then((st) => { checkVersion(st.version); Object.assign(S, st); render(); }).catch(() => {});
   connect();
+  if (location.hash === '#gezin') { const t = document.querySelector('[data-tab="gezin"]'); if (t) t.click(); history.replaceState(null, '', '/'); }
   if (location.hash === '#muziek') { const t = document.querySelector('[data-tab="muziek"]'); if (t) t.click(); history.replaceState(null, '', '/'); }
 })();

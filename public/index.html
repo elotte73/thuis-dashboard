@@ -10,6 +10,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body class="th-light">
@@ -23,6 +24,7 @@
       <button type="button" class="tab active" data-tab="overzicht" aria-current="page">Overzicht</button>
       <button type="button" class="tab" data-tab="energie">Energie</button>
       <button type="button" class="tab" data-tab="muziek">Muziek</button>
+      <button type="button" class="tab" data-tab="gezin">Gezin</button>
     </nav>
     <div class="top-actions">
       <span id="status" class="status" title="Verbinding met Homey"><span class="dot"></span><span class="status-text">Verbinden…</span></span>
@@ -34,10 +36,12 @@
     <section id="tab-overzicht" class="tabpanel"></section>
     <section id="tab-energie" class="tabpanel" hidden></section>
     <section id="tab-muziek" class="tabpanel" hidden></section>
+    <section id="tab-gezin" class="tabpanel" hidden></section>
   </main>
   <footer class="foot"><a id="version" href="https://github.com/elotte73/thuis-dashboard" target="_blank" rel="noopener">Thuis Dashboard</a></footer>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script src="/app.js"></script>
+<script src="/gezin.js"></script>
 </body>
 </html>
