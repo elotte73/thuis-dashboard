@@ -179,16 +179,29 @@ class HomeyConnection extends EventEmitter {
     return chain;
   }
 
-  // Uurgemiddelden van vandaag voor één capability (bijvoorbeeld measure_power van de P1).
-  async hourlyToday(deviceId, capabilityId) {
-    const logs = await this.api.insights.getLogEntries({
-      id: `homey:device:${deviceId}:${capabilityId}`,
-      resolution: 'today',
+  // Uurgemiddelden van vandaag voor het vermogen van een apparaat (bijvoorbeeld de P1).
+  // Homey bewaart het vermogen in de logboeken als "energy_power"; oudere apparaten als "measure_power".
+  async hourlyToday(deviceId) {
+    let logs = null;
+    for (const capabilityId of ['energy_power', 'measure_power']) {
+      try {
+        logs = await this.api.insights.getLogEntries({
+          id: `homey:device:${deviceId}:${capabilityId}`,
+          resolution: 'today',
+        });
+        break;
+      } catch (err) {
+        logs = null;
+      }
+    }
+    if (!logs) return null;
+    const hourOf = new Intl.DateTimeFormat('nl-NL', {
+      hour: 'numeric', hourCycle: 'h23', timeZone: process.env.TZ || 'Europe/Amsterdam',
     });
     const hours = new Array(24).fill(null).map(() => ({ sum: 0, n: 0 }));
-    for (const v of (logs && logs.values) || []) {
+    for (const v of logs.values || []) {
       if (typeof v.v !== 'number') continue;
-      const h = new Date(v.t).getHours();
+      const h = Number(hourOf.format(new Date(v.t))) % 24;
       hours[h].sum += v.v;
       hours[h].n += 1;
     }

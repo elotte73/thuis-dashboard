@@ -113,8 +113,8 @@ app.post('/api/covers', wrap(async (req, res) => {
 app.get('/api/history/today', wrap(async (req, res) => {
   const roles = detectRoles();
   const out = { consumption: null, solar: null };
-  if (roles.p1) out.consumption = await homey.hourlyToday(roles.p1, 'measure_power').catch(() => null);
-  if (roles.solar) out.solar = await homey.hourlyToday(roles.solar, 'measure_power').catch(() => null);
+  if (roles.p1) out.consumption = await homey.hourlyToday(roles.p1).catch(() => null);
+  if (roles.solar) out.solar = await homey.hourlyToday(roles.solar).catch(() => null);
   res.json(out);
 }));
 
