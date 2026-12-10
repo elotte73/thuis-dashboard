@@ -190,6 +190,29 @@ app.get('/api/art/:id', wrap(async (req, res) => {
   res.set('Content-Type', art.type).set('Cache-Control', 'private, max-age=86400').send(art.body);
 }));
 
+// Eén speaker toevoegen aan of halen uit een groep: liefst rechtstreeks via Sonos, anders via Homey.
+app.post('/api/music/join', wrap(async (req, res) => {
+  const { memberId, targetId } = req.body || {};
+  if (typeof memberId !== 'string' || typeof targetId !== 'string') return res.status(400).json({ error: 'memberId en targetId zijn nodig' });
+  try { await sonos.joinGroup(memberId, targetId); } catch (err) {
+    if (sonos.status === 'online' && err.status !== 503 && err.status !== 404) throw err;
+    const r = await homey.groupSpeakers(targetId, [memberId]);
+    if (r.failed) throw Object.assign(new Error('De speaker reageerde niet'), { status: 502 });
+  }
+  res.json({ ok: true });
+}));
+
+app.post('/api/music/leave', wrap(async (req, res) => {
+  const { id } = req.body || {};
+  if (typeof id !== 'string') return res.status(400).json({ error: 'id ontbreekt' });
+  try { await sonos.leaveGroup(id); } catch (err) {
+    if (sonos.status === 'online' && err.status !== 503 && err.status !== 404) throw err;
+    const r = await homey.ungroupSpeakers([id]);
+    if (r.failed) throw Object.assign(new Error('De speaker reageerde niet'), { status: 502 });
+  }
+  res.json({ ok: true });
+}));
+
 app.post('/api/music/spotify', wrap(async (req, res) => {
   const { speakerId, uri } = req.body || {};
   if (typeof speakerId !== 'string' || typeof uri !== 'string') return res.status(400).json({ error: 'speakerId en uri zijn nodig' });

@@ -161,7 +161,22 @@ class MockSonos extends EventEmitter {
     }
     return { status: this.status, error: null, spotify: true, rooms };
   }
-  async albumArt() { throw httpError(404, 'Geen albumhoes'); }
+  async albumArt(id) {
+    // Testhoes: een kleurvlak per speaker
+    const hue = { s1: 20, s2: 20, s3: 200, s4: 300 }[id] ?? 120;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},80%,55%)"/><stop offset="1" stop-color="hsl(${hue + 60},70%,35%)"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/><circle cx="150" cy="150" r="70" fill="rgba(255,255,255,.25)"/></svg>`;
+    return { type: 'image/svg+xml', body: Buffer.from(svg) };
+  }
+  async joinGroup(memberId, targetId) {
+    const t = this.homey.devices[targetId]; const mb = this.homey.devices[memberId];
+    mb.caps.sonos_group = t.caps.sonos_group;
+    Object.assign(mb.caps, { speaker_playing: t.caps.speaker_playing, speaker_track: t.caps.speaker_track, speaker_artist: t.caps.speaker_artist });
+    this.homey.emit('reload');
+  }
+  async leaveGroup(id) {
+    const d = this.homey.devices[id]; d.caps.sonos_group = d.name.replace('Sonos ', ''); d.caps.speaker_playing = false;
+    this.homey.emit('reload');
+  }
   async playSpotify(id, uri) {
     const sp = this.homey.devices[id];
     if (!sp) throw httpError(404, 'Onbekende speaker');

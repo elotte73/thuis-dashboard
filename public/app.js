@@ -5,7 +5,7 @@
   'use strict';
 
   const S = { status: 'connecting', error: null, zones: {}, devices: {}, roles: {}, settings: { theme: 'light' }, history: null };
-  const ui = { tab: 'overzicht', expanded: {}, srcTab: 'favorite', speaker: null, sliding: false, posAt: {}, sonosRx: Date.now(), optimistic: {}, q: '', cb: '', detail: null };
+  const ui = { pendingJoin: {}, tab: 'overzicht', expanded: {}, srcTab: 'favorite', speaker: null, sliding: false, posAt: {}, sonosRx: Date.now(), optimistic: {}, q: '', cb: '', detail: null };
   const M = { loading: false, error: null, favorites: null, playlists: null };
   const SP = { results: null, searching: false, error: null, mine: null, detail: null, detailLoading: false, authUrl: null, busy: false };
   try { ui.speaker = localStorage.getItem('td-speaker'); } catch (e) { /* geen opslag */ }
@@ -87,12 +87,13 @@
     applyTheme();
     renderStatus();
     renderVersion();
-    if (ui.tab === 'overzicht') $('#tab-overzicht').innerHTML = overzicht();
+    if (ui.tab === 'overzicht') { const h = overzicht(); if (h !== ui.lastOvHtml) { $('#tab-overzicht').innerHTML = h; ui.lastOvHtml = h; } }
     if (ui.tab === 'energie') $('#tab-energie').innerHTML = energie();
     if (ui.tab === 'muziek' && !ui.sliding) {
       const act = document.activeElement;
       const keep = act && (act.id === 'sp-q' || act.id === 'sp-cb') ? { id: act.id, s: act.selectionStart, e: act.selectionEnd } : null;
-      $('#tab-muziek').innerHTML = muziek();
+      const html = muziek();
+      if (html !== ui.lastMusicHtml) { $('#tab-muziek').innerHTML = html; ui.lastMusicHtml = html; }
       if (keep) {
         const el = document.getElementById(keep.id);
         if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch (e) { /* type=url */ } }
@@ -450,14 +451,19 @@
     note: '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
   };
 
+  const EQ = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+  function artSrc(d) {
+    const n = d ? np(d) : null;
+    if (!n || !(n.artKey || n.track)) return null;
+    const key = [n.track, n.artist, n.album, n.artKey].map((x) => x || '').join('|');
+    const url = `/api/art/${encodeURIComponent(d.id)}?k=${encodeURIComponent(key)}`;
+    return badArt.has(url) ? null : url;
+  }
   const badArt = new Set(); // hoezen die niet bestaan niet steeds opnieuw opvragen
   function artBox(d, cls) {
     // De sleutel verandert per nummer, zodat de browser bij elk nieuw nummer de nieuwe hoes ophaalt.
-    const n = d ? np(d) : null;
-    const key = n ? [n.track, n.artist, n.album, n.artKey].map((x) => x || '').join('|') : '';
-    const url = n && (n.artKey || n.track) ? `/api/art/${encodeURIComponent(d.id)}?k=${encodeURIComponent(key)}` : null;
-    const ok = url && !badArt.has(url);
-    return `<div class="art ${cls}">${ICON.note}${ok ? `<img class="art-img" src="${esc(url)}" alt="">` : ''}</div>`;
+    const url = artSrc(d);
+    return `<div class="art ${cls}">${ICON.note}${url ? `<img class="art-img" src="${esc(url)}" alt="">` : ''}</div>`;
   }
 
   function trackLine(d) {
@@ -472,9 +478,9 @@
     const playing = groups().filter((g) => g.list.some((d) => np(d).playing));
     const items = playing.map((g) => {
       const d = g.list[0];
-      return `<div class="np-mini">
+      return `<div class="np-mini playing">
         ${artBox(d, 'art-s')}
-        <div class="np-mini-t"><strong>${esc(np(d).track || 'Speelt')}</strong><span>${esc(trackLine(d) || g.list.map(shortName).join(', '))}</span><span class="muted">${esc(g.list.map(shortName).join(' + '))}</span></div>
+        <div class="np-mini-t"><strong>${EQ}${esc(np(d).track || 'Speelt')}</strong><span>${esc(trackLine(d) || g.list.map(shortName).join(', '))}</span><span class="muted">${esc(g.list.map(shortName).join(' + '))}</span></div>
         <button type="button" class="tile-btn" data-act="sp-play" data-id="${esc(d.id)}" aria-label="Pauzeer ${esc(shortName(d))}">${ICON.pause}</button>
       </div>`;
     }).join('');
@@ -497,25 +503,26 @@
     const dur = Number(cur.duration) || 0;
     const pos = cur.pos;
     const repeat = sel.caps.speaker_repeat || 'none';
-    const allGrouped = groups().length === 1 && list.length > 1;
+    const artUrl = artSrc(sel);
 
     const chips = groups().map((g) => {
       const on = g.list.some((d) => d.id === sel.id);
       const p = g.list.some((d) => np(d).playing);
       return `<button type="button" class="chip ${on ? 'on' : ''}" data-act="sp-select" data-id="${esc(g.list[0].id)}" aria-pressed="${on}">
-        ${p ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}${esc(g.list.map(shortName).join(' + '))}</button>`;
+        ${p ? EQ : ''}${esc(g.list.map(shortName).join(' + '))}</button>`;
     }).join('');
 
-    const nowPlaying = `<section class="card s8">
-      <div class="card-head"><h2>Nu speelt</h2><span>${esc(grp.map(shortName).join(' + '))}</span></div>
+    const nowPlaying = `<section class="card s8 np-card ${playing ? 'is-playing' : ''}">
+      ${artUrl ? `<div class="np-bg" style="background-image:url('${esc(artUrl)}')" aria-hidden="true"></div>` : ''}
+      <div class="card-head"><h2>Nu speelt ${playing ? EQ : ''}</h2><span>${esc(grp.map(shortName).join(' + '))}</span></div>
       <div class="chips" role="group" aria-label="Kies speaker">${chips}</div>
       <div class="np">
         ${artBox(sel, 'art-l')}
         <div class="np-body">
           <div class="np-title">${esc(cur.track || (playing ? 'Speelt' : 'Er speelt niets'))}</div>
           <div class="np-sub">${esc(trackLine(sel) || ' ')}</div>
-          <div class="progress" aria-hidden="true"><div id="np-bar" style="width:${dur ? (pos / dur) * 100 : 0}%"></div></div>
-          <div class="np-times"><span id="np-pos">${mmss(pos)}</span><span>${dur ? mmss(dur) : ''}</span></div>
+          <div class="progress" aria-hidden="true"><div id="np-bar"></div></div>
+          <div class="np-times"><span id="np-pos"></span><span>${dur ? mmss(dur) : ''}</span></div>
           <div class="np-ctrl">
             <button type="button" class="ctrl ${sel.caps.speaker_shuffle ? 'on' : ''}" data-act="sp-shuffle" data-id="${esc(sel.id)}" aria-pressed="${!!sel.caps.speaker_shuffle}" aria-label="Shuffle">${ICON.shuffle}</button>
             <button type="button" class="ctrl" data-act="sp-prev" data-id="${esc(sel.id)}" aria-label="Vorige">${ICON.prev}</button>
@@ -527,33 +534,44 @@
       </div>
     </section>`;
 
+    const selGroup = new Set(grp.map((x) => x.id));
     const spRows = list.map((d) => {
       const vol = Math.round((Number(d.caps.volume_set) || 0) * 100);
       const muted = !!d.caps.volume_mute;
-      const inGroup = groupOf(d).length > 1;
-      return `<div class="sp-row ${d.id === sel.id ? 'sel' : ''}">
+      const n = np(d);
+      const isSel = d.id === sel.id;
+      const inSel = selGroup.has(d.id);
+      const others = groupOf(d).filter((x) => x.id !== d.id).map(shortName);
+      const busy = ui.pendingJoin[d.id];
+      let joinBtn = '';
+      if (!isSel && d.available) {
+        joinBtn = inSel
+          ? `<button type="button" class="join on" data-act="sp-leave" data-id="${esc(d.id)}" aria-pressed="true" title="Haal ${esc(shortName(d))} uit de groep">${busy ? '…' : '✓ Speelt mee'}</button>`
+          : `<button type="button" class="join" data-act="sp-join" data-id="${esc(d.id)}" aria-pressed="false" title="Laat ${esc(shortName(d))} meespelen met ${esc(shortName(sel))}">${busy ? '…' : '+ Meespelen'}</button>`;
+      } else if (isSel && others.length) {
+        joinBtn = `<button type="button" class="join" data-act="sp-leave" data-id="${esc(d.id)}" title="${esc(shortName(d))} los laten spelen">${busy ? '…' : 'Los'}</button>`;
+      }
+      const status = !d.available ? 'Onbeschikbaar'
+        : n.playing ? (n.track ? `${n.track}${n.artist ? ` · ${n.artist}` : ''}` : 'Speelt') : 'Gepauzeerd';
+      return `<div class="sp-row ${isSel ? 'sel' : ''} ${n.playing ? 'playing' : ''} ${inSel && !isSel ? 'joined' : ''}">
         <div class="sp-head">
-          <button type="button" class="name" data-act="sp-select" data-id="${esc(d.id)}">
-            <strong>${esc(shortName(d))}</strong>
-            <span>${d.available ? (np(d).playing ? 'Speelt' : 'Gepauzeerd') : 'Onbeschikbaar'}${inGroup ? ` · samen met ${esc(groupOf(d).filter((x) => x.id !== d.id).map(shortName).join(', '))}` : ''}</span>
+          <button type="button" class="name" data-act="sp-select" data-id="${esc(d.id)}" aria-pressed="${isSel}">
+            <strong>${n.playing ? EQ : ''}${esc(shortName(d))}${isSel ? ' <em class="tag">gekozen</em>' : ''}</strong>
+            <span>${esc(status)}${others.length ? ` · met ${esc(others.join(', '))}` : ''}</span>
           </button>
-          ${inGroup ? `<button type="button" class="linkbtn" data-act="sp-leave" data-id="${esc(d.id)}">Los</button>` : ''}
+          ${joinBtn}
         </div>
         <div class="vol">
           <button type="button" class="ctrl sm ${muted ? 'on' : ''}" data-act="sp-mute" data-id="${esc(d.id)}" aria-pressed="${muted}" aria-label="${muted ? 'Geluid aan' : 'Dempen'} ${esc(shortName(d))}">${muted ? ICON.mute : ICON.vol}</button>
-          <input type="range" min="0" max="100" step="1" value="${vol}" data-vol="${esc(d.id)}" aria-label="Volume ${esc(shortName(d))}" ${d.available ? '' : 'disabled'}>
+          <input type="range" min="0" max="100" step="1" value="${vol}" data-vol="${esc(d.id)}" aria-label="Volume ${esc(shortName(d))}" style="--v:${vol}%" ${d.available ? '' : 'disabled'}>
           <span class="vol-val" id="vol-${esc(d.id)}">${vol}</span>
         </div>
       </div>`;
     }).join('');
 
     const spCard = `<section class="card s4 sp-card">
-      <div class="card-head"><h2>Speakers</h2><span>${list.length}</span></div>
+      <div class="card-head"><h2>Speakers</h2><span>tik op een naam om te kiezen</span></div>
       <div class="rows">${spRows}</div>
-      <div class="actions2">
-        <button type="button" class="btn primary" data-act="sp-groupall" data-id="${esc(sel.id)}" ${allGrouped ? 'disabled' : ''}>Overal tegelijk</button>
-        <button type="button" class="btn" data-act="sp-ungroup" ${groups().length === list.length ? 'disabled' : ''}>Alles los</button>
-      </div>
     </section>`;
 
     const items = ui.srcTab === 'favorite' ? M.favorites : M.playlists;
@@ -813,16 +831,20 @@
     } else if (act === 'sp-mute') {
       d.caps.volume_mute = !d.caps.volume_mute; render();
       await setCap(id, 'volume_mute', d.caps.volume_mute);
-    } else if (act === 'sp-leave') {
-      const r = await api('POST', '/api/music/ungroup', { ids: [id] });
-      if (r.failed) toast('De speaker reageerde niet');
-      else toast(`${shortName(d)} speelt weer los`);
-    } else if (act === 'sp-groupall') {
-      const r = await api('POST', '/api/music/group', { leaderId: id });
-      toast(r.failed ? `${r.failed} van de ${r.count} speakers sloten niet aan` : `Alle speakers spelen mee met ${shortName(d)}`);
-    } else if (act === 'sp-ungroup') {
-      const r = await api('POST', '/api/music/ungroup', {});
-      toast(r.failed ? `${r.failed} speakers reageerden niet` : 'Alle speakers spelen weer los');
+    } else if (act === 'sp-join' || act === 'sp-leave') {
+      const sel = selectedSpeaker();
+      ui.pendingJoin[id] = true; render();
+      try {
+        if (act === 'sp-join') {
+          await api('POST', '/api/music/join', { memberId: id, targetId: sel.id });
+          toast(`${shortName(d)} speelt mee met ${shortName(sel)}`);
+        } else {
+          await api('POST', '/api/music/leave', { id });
+          toast(`${shortName(d)} speelt weer los`);
+        }
+      } finally {
+        setTimeout(() => { delete ui.pendingJoin[id]; schedule(); }, 1200);
+      }
     } else if (act === 'src-tab') {
       ui.srcTab = el.dataset.kind; render();
     } else if (act === 'src-refresh') {
@@ -884,6 +906,7 @@
     ui.sliding = true;
     const lbl = document.getElementById(`vol-${el.dataset.vol}`);
     if (lbl) lbl.textContent = el.value;
+    el.style.setProperty('--v', `${el.value}%`);
   });
   document.addEventListener('change', async (ev) => {
     const el = ev.target;
@@ -899,7 +922,13 @@
   // Kapotte albumhoes verbergen, het muzieknootje blijft dan zichtbaar.
   document.addEventListener('error', (ev) => {
     const t = ev.target;
-    if (t.classList && t.classList.contains('art-img')) { badArt.add(t.getAttribute('src')); t.remove(); }
+    if (t.classList && t.classList.contains('art-img')) {
+      const src = t.getAttribute('src');
+      badArt.add(src);
+      t.remove();
+      document.querySelectorAll('.np-bg').forEach((bg) => { if (bg.style.backgroundImage.includes(src.slice(0, 40))) bg.remove(); });
+      ui.lastMusicHtml = null;
+    }
   }, true);
 
   // ---------- klikken ----------
@@ -916,6 +945,7 @@
       });
       document.querySelectorAll('.tabpanel').forEach((p) => { p.hidden = p.id !== `tab-${ui.tab}`; });
       if (ui.tab === 'energie') loadHistory();
+      ui.lastMusicHtml = null; ui.lastOvHtml = null;
       window.scrollTo(0, 0);
       render();
       return;

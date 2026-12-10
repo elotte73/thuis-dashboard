@@ -2,10 +2,10 @@
 
 Eigen dashboard voor de Homey Pro. Draait als container op de Synology NAS en praat lokaal met Homey. Er is geen cloud en geen abonnement voor nodig.
 
-**Versie 2.2** bevat:
+**Versie 2.3** bevat:
 - **Overzicht:** energie nu (net, zon, batterij, huis, vandaag), de thermostaat met plus en min, lampen per ruimte (ook per lamp) en screens per ruimte. Plus snelknoppen: alle lampen aan of uit, screens open of dicht.
 - **Energie:** zes kerncijfers, een grafiek van verbruik en zon per uur, de thuisbatterij, de zonnepanelen en de meterstanden.
-- **Muziek:** je Sonos-speakers. Het dashboard praat rechtstreeks met de speakers op je netwerk voor wat er speelt (actueel, met albumhoes) en via Homey voor de bediening. Je ziet wat er speelt, kunt afspelen, pauzeren, overslaan, shuffle en herhalen gebruiken, het volume per speaker regelen en speakers samenvoegen ("Overal tegelijk") of losmaken. Onder "Kies wat er speelt" staan je Sonos-favorieten en Sonos-afspeellijsten; één tik speelt ze af op de gekozen speaker of groep. Op het Overzicht zie je wat er nu speelt.
+- **Muziek:** je Sonos-speakers. Het dashboard praat rechtstreeks met de speakers op je netwerk voor wat er speelt (actueel, met albumhoes) en via Homey voor de bediening. Je ziet wat er speelt, kunt afspelen, pauzeren, overslaan, shuffle en herhalen gebruiken, het volume per speaker regelen en per speaker kiezen of hij meespeelt met de gekozen speaker (**+ Meespelen** / **✓ Speelt mee** / **Los**). Onder "Kies wat er speelt" staan je Sonos-favorieten en Sonos-afspeellijsten; één tik speelt ze af op de gekozen speaker of groep. Op het Overzicht zie je wat er nu speelt.
 - **Licht/donker**, onthouden op de NAS.
 - Werkt op een tablet, telefoon en pc. Op de telefoon kun je hem op je beginscherm zetten als app.
 

@@ -344,6 +344,27 @@ class SonosLocal extends EventEmitter {
     this.emitChange(true);
   }
 
+  // Eén speaker laten meespelen met de groep van een andere speaker (rechtstreeks, zonder cloud).
+  async joinGroup(memberId, targetId) {
+    const { room } = this.roomFor(memberId);
+    const { coord } = this.roomFor(targetId);
+    if (room.coordinator === coord.uuid) return;
+    await this.soap(room.host, 'AVTransport', 'SetAVTransportURI', { InstanceID: 0, CurrentURI: `x-rincon:${coord.uuid}`, CurrentURIMetaData: '' });
+    room.coordinator = coord.uuid;
+    this.afterGroupChange();
+  }
+
+  async leaveGroup(memberId) {
+    const { room } = this.roomFor(memberId);
+    await this.soap(room.host, 'AVTransport', 'BecomeCoordinatorOfStandaloneGroup', { InstanceID: 0 });
+    this.afterGroupChange();
+  }
+
+  afterGroupChange() {
+    this.emitChange(true);
+    setTimeout(() => this.refreshTopology().then(() => this.poll()).catch(() => {}), 700);
+  }
+
   // spotify:track:ID, spotify:album:ID, spotify:playlist:ID of spotify:artist:ID (populairste nummers)
   async playSpotify(homeyId, spotifyUri) {
     const m = /^spotify:(track|album|playlist|artist):([A-Za-z0-9]{10,40})$/.exec(String(spotifyUri || ''));
