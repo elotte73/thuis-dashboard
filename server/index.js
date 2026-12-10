@@ -259,6 +259,51 @@ app.get('/api/history/gas', wrap(async (req, res) => {
   res.json(data);
 }));
 
+// Maandcijfers voor een meterstand: verbruik deze maand, gemiddelde per dag (laatste 7 hele dagen) en verwachting
+function monthStats(series, now) {
+  const today = localDate(now);
+  const [yy, mm, dd] = today.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+  const monthStart = localMs(`${today.slice(0, 8)}01`);
+  const todayStart = localMs(today);
+  const full = [];
+  for (let i = 7; i >= 1; i--) {
+    const d = localDate(localMs(today, 12) - i * 86400000);
+    const st = localMs(d);
+    const v = usage(series, st, localMs(localDate(st + 36 * 3600000)));
+    if (v != null) full.push(v);
+  }
+  const avg = full.length ? full.reduce((a, b) => a + b, 0) / full.length : null;
+  const partial = !series.length || series[0].t > monthStart;
+  const month = partial ? null : usage(series, monthStart, now);
+  const todaySoFar = usage(series, todayStart, now) || 0;
+  let forecast = null; let rough = false;
+  if (avg != null && month != null) forecast = month + avg * (daysInMonth - dd) + Math.max(0, avg - todaySoFar);
+  else if (avg != null) { forecast = avg * daysInMonth; rough = true; }
+  const r = (v, n = 100) => (v == null ? null : Math.round(v * n) / n);
+  return { month: r(month), avgDay: r(avg), forecast: r(forecast, 10), forecastRough: rough, dayOfMonth: dd, daysInMonth };
+}
+
+let costCache = null;
+app.get('/api/history/costs', wrap(async (req, res) => {
+  const p1 = detectRoles().p1;
+  const dev = p1 && homey.devices[p1];
+  if (!dev) return res.json({ available: false });
+  if (costCache && Date.now() - costCache.at < 5 * 60000) return res.json(costCache.data);
+  const now = Date.now();
+  const load = async (capId) => {
+    if (!(capId in dev.caps)) return null;
+    const hist = await homey.meterSeries(p1, capId, 'last31Days').catch(() => []);
+    const cur = Number(dev.caps[capId]);
+    const series = [...hist, ...(Number.isFinite(cur) ? [{ t: now, v: cur }] : [])].sort((a, b) => a.t - b.t);
+    return monthStats(series, now);
+  };
+  const [gas, consumed, returned] = await Promise.all([load('meter_gas'), load('meter_power.consumed'), load('meter_power.returned')]);
+  const data = { available: true, gas, consumed, returned };
+  costCache = { at: Date.now(), data };
+  res.json(data);
+}));
+
 // ---------- Muziek (Sonos via Homey) ----------
 app.get('/api/music/sources', wrap(async (req, res) => {
   const speakerId = String(req.query.speaker || '');
@@ -443,7 +488,7 @@ app.put('/api/settings', (req, res) => {
   const next = { ...settings };
   if (req.body && ['light', 'dark', 'auto'].includes(req.body.theme)) next.theme = req.body.theme;
   if (req.body && req.body.layout && typeof req.body.layout === 'object') next.layout = req.body.layout;
-  for (const k of ['gasPrice', 'gasFixed']) {
+  for (const k of ['gasPrice', 'gasFixed', 'powerPrice', 'powerReturn', 'powerFixed']) {
     if (req.body && k in req.body) {
       const v = req.body[k] === '' || req.body[k] === null ? null : Number(String(req.body[k]).replace(',', '.'));
       if (v !== null && (!Number.isFinite(v) || v < 0 || v > 1000)) return res.status(400).json({ error: 'Vul een geldig bedrag in' });

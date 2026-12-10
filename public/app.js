@@ -93,7 +93,7 @@
     if (ui.tab === 'energie') {
       // Niet opnieuw tekenen terwijl iemand de gasprijs aan het typen is
       const act = document.activeElement;
-      const typing = act && (act.id === 'gas-price' || act.id === 'gas-fixed');
+      const typing = act && act.closest && act.closest('.cost-form');
       if (!typing) { const h = energie(); if (h !== ui.lastEnHtml) { $('#tab-energie').innerHTML = h; ui.lastEnHtml = h; } }
     }
     if (ui.tab === 'muziek' && !ui.sliding) {
@@ -336,6 +336,8 @@
 
       ${gasCard()}
 
+      ${costCard()}
+
       <section class="card s4">
         <div class="card-head"><h2>Zonnepanelen</h2><span>${r.solar ? esc(dev(r.solar).name) : ''}</span></div>
         <div class="kvlist">
@@ -377,6 +379,7 @@
   async function loadHistory() {
     try { S.history = await api('GET', '/api/history/today'); schedule(); } catch (e) { /* stil */ }
     try { S.gas = await api('GET', '/api/history/gas'); schedule(); } catch (e) { /* stil */ }
+    try { S.costs = await api('GET', '/api/history/costs'); schedule(); } catch (e) { /* stil */ }
   }
 
   // ----- Gas: per uur vandaag en per dag -----
@@ -407,34 +410,56 @@
           <div><span class="label">Deze maand</span><strong>${m3(g.month, 1)}</strong>${g.monthPartial ? '<small class="muted">sinds ' + esc(g.since) + '</small>' : ''}</div>
         </div>
         ${chartHtml}
-        ${gasCost(g)}
       </section>`;
   }
 
   const eur = (v) => (v == null ? '–' : `€ ${v.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-  function gasCost(g) {
-    const price = S.settings && S.settings.gasPrice;
-    const fixed = (S.settings && S.settings.gasFixed) || 0;
+  const numStr = (v) => (v == null || v === 0 ? '' : String(v).replace('.', ','));
+  function costCard() {
+    const c = S.costs;
+    if (!c || !c.available) return '';
+    const st = S.settings || {};
     const month = new Date().toLocaleDateString('nl-NL', { month: 'long', timeZone: 'Europe/Amsterdam' });
-    const edit = ui.gasEdit || price == null;
-    const form = `<div class="gas-price">
-        <label>Gasprijs per m³ (alles erin)<span>€ <input id="gas-price" class="field" inputmode="decimal" value="${price == null ? '' : String(price).replace('.', ',')}" placeholder="1,25"></span></label>
-        <label>Vaste kosten per maand (optioneel)<span>€ <input id="gas-fixed" class="field" inputmode="decimal" value="${fixed ? String(fixed).replace('.', ',') : ''}" placeholder="0"></span></label>
-        <button type="button" class="btn primary" data-gasprice="save">Opslaan</button>
-        <small class="muted">De prijs per m³ inclusief energiebelasting en btw staat in je Zonneplan-app. Vaste kosten zijn bijvoorbeeld netbeheer en vastrecht voor gas.</small>
-      </div>`;
-    if (edit) return `<div class="gas-cost">${form}</div>`;
-    const soFar = g.month == null ? null : g.month * price + (fixed * (g.dayOfMonth / g.daysInMonth));
-    const fc = g.forecast == null ? null : g.forecast * price + fixed;
-    return `<div class="gas-cost">
-        <div class="gas-kpis">
-          <div><span class="label">Kosten ${esc(month)} tot nu</span><strong>${eur(soFar)}</strong></div>
-          <div class="hl"><span class="label">Verwachting ${esc(month)}</span><strong>${eur(fc)}</strong><small class="muted">${g.forecast == null ? '' : `≈ ${nl(g.forecast, 0)} m³${g.forecastRough ? ' (ruwe schatting)' : ''}`}</small></div>
-          <div><span class="label">Gemiddeld per dag</span><strong>${m3(g.avgDay)}</strong><small class="muted">${g.avgDay == null ? '' : eur(g.avgDay * price)}</small></div>
-          <div><span class="label">Gasprijs</span><strong>${eur(price)}</strong><button type="button" class="linkbtn" data-gasprice="edit">Aanpassen</button></div>
+    const needSetup = st.gasPrice == null || st.powerPrice == null;
+    if (ui.costEdit || needSetup) {
+      const f = (id, label, val, ph, unit) => `<label>${label}<span>€ <input id="${id}" class="field" inputmode="decimal" value="${numStr(val)}" placeholder="${ph}"> ${unit}</span></label>`;
+      return `<section class="card s12">
+        <div class="card-head"><h2>Energiekosten</h2><span>Prijzen instellen</span></div>
+        <div class="cost-form">
+          <div><b>Stroom</b>${f('pw-price', 'Prijs per kWh (alles erin)', st.powerPrice, '0,25', '/kWh')}${f('pw-return', 'Terugleververgoeding per kWh', st.powerReturn, '0,25', '/kWh')}${f('pw-fixed', 'Vaste kosten per maand', st.powerFixed, '0', '/mnd')}</div>
+          <div><b>Gas</b>${f('gas-price', 'Prijs per m³ (alles erin)', st.gasPrice, '1,25', '/m³')}${f('gas-fixed', 'Vaste kosten per maand', st.gasFixed, '0', '/mnd')}</div>
         </div>
-        <small class="muted">Verwachting = verbruik tot nu + gemiddelde van de laatste 7 dagen voor de rest van de maand${fixed ? ', inclusief vaste kosten' : ''}. Kouder weer betekent meer verbruik.</small>
+        <small class="muted">Gemiddelde prijzen inclusief energiebelasting en btw staan in je Zonneplan-app. Tot 1 januari 2027 wordt teruglevering nog gesaldeerd: vul dan bij teruglevering dezelfde prijs in als bij stroom. Daarna krijg je bij een dynamisch contract de marktprijs voor teruglevering.</small>
+        <div class="gz-foot" style="justify-content:flex-end">${needSetup ? '' : '<button type="button" class="btn" data-cost="cancel">Annuleren</button>'}<button type="button" class="btn primary" data-cost="save">Opslaan</button></div>
+      </section>`;
+    }
+    const part = (frac) => frac; // vaste kosten naar rato
+    const frac = (x) => (x ? x.dayOfMonth / x.daysInMonth : 0);
+    const P = c.consumed; const R = c.returned; const G = c.gas;
+    const pFixed = st.powerFixed || 0; const gFixed = st.gasFixed || 0;
+    const pRet = st.powerReturn == null ? st.powerPrice : st.powerReturn;
+    const powerSoFar = P && P.month != null ? P.month * st.powerPrice - ((R && R.month) || 0) * pRet + pFixed * part(frac(P)) : null;
+    const powerFc = P && P.forecast != null ? P.forecast * st.powerPrice - ((R && R.forecast) || 0) * pRet + pFixed : null;
+    const gasSoFar = G && G.month != null ? G.month * st.gasPrice + gFixed * frac(G) : null;
+    const gasFc = G && G.forecast != null ? G.forecast * st.gasPrice + gFixed : null;
+    const add = (a2, b2) => (a2 == null && b2 == null ? null : (a2 || 0) + (b2 || 0));
+    const block = (cls, title, soFar, fc, lines) => `<div class="cost-block ${cls}">
+        <span class="cost-title">${title}</span>
+        <div class="cost-row"><span>Verwachting ${esc(month)}</span><strong>${eur(fc)}</strong></div>
+        <div class="cost-row small"><span>Tot nu</span><span>${eur(soFar)}</span></div>
+        ${lines.map((l) => `<div class="cost-row small muted"><span>${l[0]}</span><span>${l[1]}</span></div>`).join('')}
       </div>`;
+    const kwh = (v) => (v == null ? '–' : `${nl(v, 0)} kWh`);
+    const rough = (P && P.forecastRough) || (G && G.forecastRough);
+    return `<section class="card s12">
+        <div class="card-head"><h2>Energiekosten ${esc(month)}</h2><button type="button" class="linkbtn" data-cost="edit">Prijzen aanpassen</button></div>
+        <div class="cost-grid">
+          ${block('c-power', 'Stroom', powerSoFar, powerFc, [['Afname tot nu', kwh(P && P.month)], ['Teruglevering tot nu', kwh(R && R.month)], ['Verwacht netto', kwh(P && P.forecast != null ? P.forecast - ((R && R.forecast) || 0) : null)]])}
+          ${block('c-gas', 'Gas', gasSoFar, gasFc, [['Verbruik tot nu', m3(G && G.month, 1)], ['Gemiddeld per dag', m3(G && G.avgDay)], ['Verwacht verbruik', m3(G && G.forecast, 0)]])}
+          ${block('c-total', 'Totaal', add(powerSoFar, gasSoFar), add(powerFc, gasFc), [['Prijzen', `${eur(st.powerPrice)}/kWh · ${eur(st.gasPrice)}/m³`], ['Vaste kosten', eur(pFixed + gFixed) + ' /mnd']])}
+        </div>
+        <small class="muted">Verwachting = verbruik tot nu + het gemiddelde van de laatste 7 dagen voor de rest van de maand${rough ? ' (nog weinig gegevens, dus een ruwe schatting)' : ''}. Met een dynamisch contract wisselen de prijzen; dit rekent met de prijzen die je hebt ingevuld.</small>
+      </section>`;
   }
 
 
@@ -1032,13 +1057,17 @@
 
   // ---------- klikken ----------
   document.addEventListener('click', async (ev) => {
-    const gp = ev.target.closest('[data-gasprice]');
-    if (gp) {
-      if (gp.dataset.gasprice === 'edit') { ui.gasEdit = true; schedule(); return; }
+    const cb = ev.target.closest('[data-cost]');
+    if (cb) {
+      const k = cb.dataset.cost;
+      if (k === 'edit') { ui.costEdit = true; schedule(); return; }
+      if (k === 'cancel') { ui.costEdit = false; schedule(); return; }
+      const v = (id) => ($(`#${id}`) ? $(`#${id}`).value.trim() : '');
+      if (!v('pw-price') || !v('gas-price')) { if (window.tdToast) window.tdToast('Vul in elk geval de stroom- en gasprijs in'); return; }
       try {
-        S.settings = await api('PUT', '/api/settings', { gasPrice: $('#gas-price').value.trim(), gasFixed: $('#gas-fixed').value.trim() });
-        ui.gasEdit = false; schedule();
-        if (window.tdToast) window.tdToast('Gasprijs opgeslagen');
+        S.settings = await api('PUT', '/api/settings', { powerPrice: v('pw-price'), powerReturn: v('pw-return'), powerFixed: v('pw-fixed'), gasPrice: v('gas-price'), gasFixed: v('gas-fixed') });
+        ui.costEdit = false; schedule();
+        if (window.tdToast) window.tdToast('Prijzen opgeslagen');
       } catch (err) { if (window.tdToast) window.tdToast(err.message); }
       return;
     }
