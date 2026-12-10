@@ -137,7 +137,7 @@
         const ed = e.allDay ? e.start : dateOf(e.start);
         const endD = e.allDay ? addDays(e.end || e.start, -1) : dateOf(e.end || e.start);
         const on = e.allDay ? d >= ed && d <= (endD < ed ? ed : endD) : ed === d;
-        return on && (filterWho === 'all' || e.who === filterWho || e.who === 'samen' || e.who === 'afval');
+        return on && (filterWho === 'all' || e.who === filterWho);
       });
       if (list.length) out.push({ date: d, list });
     }
@@ -153,7 +153,7 @@
   }
 
   function agendaCard(span, filterWho, days, title = 'Agenda') {
-    const chips = filterWho === null ? '' : `<div class="gz-chips">${[{ id: 'all', name: 'Iedereen', color: 'var(--muted)' }, ...G.fam.profiles].map((p) => `
+    const chips = filterWho === null ? '' : `<div class="gz-chips">${[{ id: 'all', name: 'Iedereen', color: 'var(--muted)' }, ...G.fam.profiles, EXTRA.samen].map((p) => `
       <button type="button" class="gz-chip ${G.who === p.id ? 'on' : ''}" data-gz="who" data-id="${esc(p.id)}" aria-pressed="${G.who === p.id}"><i style="background:${esc(p.color)}"></i>${esc(p.name)}</button>`).join('')}</div>`;
     const groups = eventsFor(filterWho === null ? G.person : G.who, days);
     const cfg = G.fam.settings;
