@@ -385,20 +385,20 @@
     const g = S.gas;
     if (!g || !g.available) return '';
     const view = ui.gasView || 'dagen';
-    const bars = (vals, labels, titles) => {
+    const bars = (vals, labels, titles, dec) => {
       const max = Math.max(0.05, ...vals.filter((v) => v != null));
-      return `<div class="chart gas">${vals.map((v, i) => `<div class="col" title="${esc(titles[i])}: ${m3(v, 2)}">${v ? `<div class="b-gas" style="height:${(v / max) * 100}%"></div>` : ''}</div>`).join('')}</div>
+      return `<div class="chart gas ${vals.length > 16 ? 'many' : ''}">${vals.map((v, i) => `<div class="col" title="${esc(titles[i])}: ${m3(v, 2)}">${v ? `<span class="gv">${nl(v, v >= 10 ? 0 : dec)}</span><div class="b-gas" style="height:${(v / max) * 82}%"></div>` : ''}</div>`).join('')}</div>
         <div class="axis">${labels.map((l) => `<span>${esc(l)}</span>`).join('')}</div>`;
     };
     let chartHtml;
     if (view === 'uren') {
-      chartHtml = bars(g.hours, ['00', '06', '12', '18', '24'], g.hours.map((_, i) => `${String(i).padStart(2, '0')}:00`));
+      chartHtml = bars(g.hours, ['00', '06', '12', '18', '24'], g.hours.map((_, i) => `${String(i).padStart(2, '0')}:00`), 2);
     } else {
       const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
-      chartHtml = bars(g.days.map((x) => x.m3), [day(g.days[0].date), day(g.days[7].date), 'vandaag'], g.days.map((x) => day(x.date)));
+      chartHtml = bars(g.days.map((x) => x.m3), [day(g.days[0].date), day(g.days[7].date), 'vandaag'], g.days.map((x) => day(x.date)), 1);
     }
     return `<section class="card s8">
-        <div class="card-head"><h2>Gas</h2>
+        <div class="card-head"><h2>Gas <small class="muted" style="font-weight:500;font-size:12px">in m³</small></h2>
           <div class="seg">${[['uren', 'Vandaag per uur'], ['dagen', 'Per dag']].map(([k, l]) => `<button type="button" class="${view === k ? 'on' : ''}" data-gasview="${k}">${l}</button>`).join('')}</div></div>
         <div class="gas-kpis">
           <div><span class="label">Vandaag</span><strong>${m3(g.today)}</strong></div>
