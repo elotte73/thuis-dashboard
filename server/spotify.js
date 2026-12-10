@@ -252,7 +252,15 @@ class SpotifyClient {
         this.get(`/playlists/${id}?fields=id,name,uri,type,images,owner(display_name,id),external_urls`, { cacheMs: 5 * 60000 }),
         this.get(`/playlists/${id}/items?limit=50&market=from_token`, { cacheMs: 5 * 60000 }),
       ]);
-      return { item: SpotifyClient.item(p), tracks: (items.items || []).map((i) => SpotifyClient.track(i.item || i.track)).filter(Boolean) };
+      const tracks = (items.items || []).map((i) => SpotifyClient.track(i.item || i.track)).filter(Boolean);
+      // "Liked Songs" als Sonos-favoriet is een speciale playlist zonder nummers in de API:
+      // haal dan de opgeslagen nummers van het gekoppelde account op.
+      const isLiked = /liked-songs/.test(SpotifyClient.img(p.images) || '') || /^(liked songs|leuke nummers)$/i.test(p.name || '');
+      if (!tracks.length && isLiked) {
+        const liked = await this.detail('liked', 'liked');
+        return { item: { ...SpotifyClient.item(p), sub: 'Opgeslagen nummers' }, tracks: liked.tracks };
+      }
+      return { item: SpotifyClient.item(p), tracks };
     }
     if (kind === 'album') {
       const a = await this.get(`/albums/${id}?market=from_token`, { cacheMs: 10 * 60000 });
