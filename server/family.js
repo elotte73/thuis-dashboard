@@ -331,6 +331,38 @@ class FamilyStore extends EventEmitter {
     return r;
   }
 
+  // Bestaande taak, routine of spaardoel aanpassen; voortgang van vandaag blijft staan
+  updateItem(kind, id, b) {
+    const key = { taak: 'tasks', routine: 'routines', spaardoel: 'goals' }[kind];
+    if (!key) throw httpError(400, 'Dit soort kun je niet bewerken');
+    const idx = this.data[key].findIndex((x) => x.id === id);
+    if (idx < 0) throw httpError(404, 'Niet gevonden');
+    const who = Array.isArray(b.who) ? b.who[0] : b.who;
+    const cur = this.data[key][idx];
+    let fresh;
+    // Maak een nieuw object met de bestaande create-regels en zet het op dezelfde plek terug
+    const save = this.save;
+    this.save = () => {};
+    try {
+      if (kind === 'taak') fresh = this.createTask({ ...b, who });
+      else if (kind === 'routine') fresh = this.createRoutine({ ...b, who });
+      else fresh = this.createGoal({ ...b, who });
+    } finally { this.save = save; }
+    this.data[key] = this.data[key].filter((x) => x.id !== fresh.id);
+    if (kind === 'spaardoel') this.data[key] = this.data[key].filter((x) => x.id !== id);
+    fresh.id = cur.id;
+    if (kind === 'routine') {
+      // Stap-id's behouden waar de tekst gelijk is, zodat afgevinkte stappen blijven kloppen
+      fresh.steps = fresh.steps.map((s, i) => {
+        const same = cur.steps.find((c) => c.title === s.title);
+        return { id: same ? same.id : `s${Date.now().toString(36)}${i}`, title: s.title };
+      });
+    }
+    if (kind === 'spaardoel') this.data[key].push(fresh); else this.data[key].splice(idx, 1, fresh);
+    this.save();
+    return fresh;
+  }
+
   createGoal(b) {
     const g = { id: `g-${uid()}`, who: this.profile(b.who).id, title: text(b.title) || 'Beloning', target: Math.max(1, Math.min(10000, Number(b.points) || 50)) };
     this.data.goals = this.data.goals.filter((x) => x.who !== g.who); // één doel per persoon

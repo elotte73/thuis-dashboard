@@ -316,6 +316,10 @@ app.post('/api/family/items', wrap(async (req, res) => {
   } else return res.status(400).json({ error: 'Onbekend soort' });
   res.json({ ok: true, made });
 }));
+app.put('/api/family/items/:kind/:id', wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  res.json({ ok: true, item: family.updateItem(req.params.kind, req.params.id, req.body || {}) });
+}));
 app.delete('/api/family/:kind/:id', wrap(async (req, res) => {
   family.requirePin(pinOf(req));
   family.remove(req.params.kind, req.params.id);

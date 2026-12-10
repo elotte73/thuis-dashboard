@@ -422,13 +422,14 @@
       extra += `<div class="gz-f"><span>${pointsLabel}</span><div class="gz-stepper"><button type="button" class="round" data-gz="nf-pts" data-v="-1" aria-label="Minder">−</button><b>${f.points}</b><button type="button" class="round" data-gz="nf-pts" data-v="1" aria-label="Meer">+</button></div></div>`;
     }
     const titlePh = { afspraak: 'Bijvoorbeeld: Tandarts', taak: 'Bijvoorbeeld: Hond uitlaten', routine: 'Bijvoorbeeld: Huiswerk', spaardoel: 'Bijvoorbeeld: Nieuwe voetbal', lijst: 'Bijvoorbeeld: Inpaklijst vakantie' }[f.type];
-    return `${head('Nieuw toevoegen', G.fam.settings.pinSet ? 'Ontgrendeld met pincode' : '')}
-      <div class="seg wide">${TYPES.map(([k, l]) => `<button type="button" class="${f.type === k ? 'on' : ''}" data-gz="nf-type" data-v="${k}">${l}</button>`).join('')}</div>
+    const typeName = (TYPES.find((t) => t[0] === f.type) || [])[1] || '';
+    return `${head(f.editId ? `${typeName} bewerken` : 'Nieuw toevoegen', G.fam.settings.pinSet ? 'Ontgrendeld met pincode' : '')}
+      ${f.editId ? '' : `<div class="seg wide">${TYPES.map(([k, l]) => `<button type="button" class="${f.type === k ? 'on' : ''}" data-gz="nf-type" data-v="${k}">${l}</button>`).join('')}</div>`}
       ${f.type !== 'lijst' ? `<div class="gz-f"><span>Voor wie</span><div class="gz-chips">${people.map((p) => `<button type="button" class="gz-person ${f.who.includes(p.id) ? 'on' : ''}" style="--c:${esc(p.color)}" data-gz="nf-who" data-v="${esc(p.id)}" aria-pressed="${f.who.includes(p.id)}">${avatar(p, 30)}${esc(p.name)}</button>`).join('')}</div></div>` : ''}
       ${field('nf-title', 'Titel', f.title, `placeholder="${esc(titlePh)}"`)}
       ${extra}
       ${G.formError ? `<p class="err">${esc(G.formError)}</p>` : ''}
-      <div class="gz-foot"><button type="button" class="btn" data-gz="close">Annuleren</button><button type="button" class="btn primary" data-gz="nf-save">${G.busy ? 'Opslaan…' : 'Opslaan'}</button></div>`;
+      <div class="gz-foot"><button type="button" class="btn" data-gz="${f.editId ? 'edit-back' : 'close'}">Annuleren</button><button type="button" class="btn primary" data-gz="nf-save">${G.busy ? 'Opslaan…' : 'Opslaan'}</button></div>`;
   }
 
   function newForm(type = 'taak') {
@@ -455,6 +456,14 @@
     if (f.type === 'afspraak') Object.assign(body, { date: f.date, from: f.from, to: f.to, location: f.location, repeat: f.repeat, count: f.count });
     G.busy = true; renderModal();
     try {
+      if (f.editId) {
+        await api('PUT', `/api/family/items/${f.type}/${encodeURIComponent(f.editId)}`, body);
+        toast('Opgeslagen');
+        G.busy = false;
+        await load();
+        G.form = { sec: f.returnSec || 'taken' }; G.modal = 'settings'; renderModal();
+        return;
+      }
       await api('POST', '/api/family/items', body);
       G.modal = null;
       toast(`${TYPES.find((t) => t[0] === f.type)[1]} toegevoegd`);
@@ -497,12 +506,12 @@
           <button type="button" class="switch" role="switch" aria-checked="${s.approve}" data-gz="st-approve" aria-label="Goedkeuren door ouder"></button></div>
         <b>Spaardoelen</b>
         ${G.fam.goals.map((g) => `<div class="gz-set"><span><b>${esc(prof(g.who).name)} · ${esc(g.title)}</b><small class="muted">${G.fam.points[g.who] || 0} / ${g.target} punten</small></span>
-          <span class="gz-btns"><button type="button" class="btn" data-gz="st-redeem" data-id="${esc(g.id)}" ${(G.fam.points[g.who] || 0) < g.target ? 'disabled' : ''}>Inwisselen</button><button type="button" class="btn" data-gz="st-del" data-kind="goal" data-id="${esc(g.id)}">Verwijderen</button></span></div>`).join('') || '<p class="muted">Nog geen spaardoel. Maak er een met + Nieuw → Spaardoel.</p>'}
+          <span class="gz-btns"><button type="button" class="btn" data-gz="edit" data-kind="spaardoel" data-id="${esc(g.id)}">Bewerken</button><button type="button" class="btn" data-gz="st-redeem" data-id="${esc(g.id)}" ${(G.fam.points[g.who] || 0) < g.target ? 'disabled' : ''}>Inwisselen</button><button type="button" class="btn" data-gz="st-del" data-kind="goal" data-id="${esc(g.id)}">Verwijderen</button></span></div>`).join('') || '<p class="muted">Nog geen spaardoel. Maak er een met + Nieuw → Spaardoel.</p>'}
         <b>Punten nu</b><div class="gz-tags">${G.fam.profiles.map((p) => `<span class="gz-tag">${esc(p.name)}: ${G.fam.points[p.id] || 0} punten · level ${(G.fam.levels[p.id] || {}).level || 1}</span>`).join('')}</div>`;
     } else if (sec === 'taken') {
       const dayText = (d) => (d && d.length === 7 ? 'elke dag' : (d || []).map((n) => DAYS.find((x) => x[0] === n)[1]).join(', '));
-      body = `${G.fam.allTasks.map((t) => `<div class="gz-set"><span><b>${esc(t.title)}</b><small class="muted">Taak · ${esc(prof(t.who).name)} · ${t.date ? esc(t.date) : dayText(t.days)} · ${t.points} punten</small></span><button type="button" class="btn" data-gz="st-del" data-kind="task" data-id="${esc(t.id)}">Verwijderen</button></div>`).join('')}
-        ${G.fam.allRoutines.map((r) => `<div class="gz-set"><span><b>${esc(r.title)}</b><small class="muted">Routine · ${esc(prof(r.who).name)} · ${r.part} · ${dayText(r.days)} · ${r.steps.length} stappen · bonus ${r.bonus}</small></span><button type="button" class="btn" data-gz="st-del" data-kind="routine" data-id="${esc(r.id)}">Verwijderen</button></div>`).join('')}
+      body = `${G.fam.allTasks.map((t) => `<div class="gz-set"><span><b>${esc(t.title)}</b><small class="muted">Taak · ${esc(prof(t.who).name)} · ${t.date ? esc(t.date) : dayText(t.days)} · ${t.points} punten</small></span><span class="gz-btns"><button type="button" class="btn" data-gz="edit" data-kind="taak" data-id="${esc(t.id)}">Bewerken</button><button type="button" class="btn" data-gz="st-del" data-kind="task" data-id="${esc(t.id)}">Verwijderen</button></span></div>`).join('')}
+        ${G.fam.allRoutines.map((r) => `<div class="gz-set"><span><b>${esc(r.title)}</b><small class="muted">Routine · ${esc(prof(r.who).name)} · ${r.part} · ${dayText(r.days)} · ${r.steps.length} stappen · bonus ${r.bonus}</small></span><span class="gz-btns"><button type="button" class="btn" data-gz="edit" data-kind="routine" data-id="${esc(r.id)}">Bewerken</button><button type="button" class="btn" data-gz="st-del" data-kind="routine" data-id="${esc(r.id)}">Verwijderen</button></span></div>`).join('')}
         ${G.fam.lists.map((l) => `<div class="gz-set"><span><b>${esc(l.name)}</b><small class="muted">Lijst · ${l.items.length} items</small></span><button type="button" class="btn" data-gz="st-del" data-kind="list" data-id="${esc(l.id)}">Verwijderen</button></div>`).join('')}`;
     } else if (sec === 'profielen') {
       const pal = ['#EA580C', '#DB2777', '#2563EB', '#DC2626', '#15803D', '#7C3AED', '#0891B2', '#CA8A04'];
@@ -568,7 +577,18 @@
         G.form = newForm('taak'); G.formError = ''; G.modal = 'new'; renderModal();
       } else if (a === 'nf-type') { readForm(); const keep = { who: G.form.who, title: G.form.title }; G.form = { ...newForm(el.dataset.v), ...keep }; if (el.dataset.v !== 'afspraak') G.form.who = G.form.who.filter((w) => w !== 'samen'); renderModal(); }
       else if (a === 'nf') { readForm(); G.form[el.dataset.k] = el.dataset.v; renderModal(); }
-      else if (a === 'nf-who') { readForm(); const v = el.dataset.v; G.form.who = G.form.who.includes(v) ? G.form.who.filter((x) => x !== v) : [...G.form.who, v]; renderModal(); }
+      else if (a === 'nf-who') { readForm(); const v = el.dataset.v; if (G.form.editId) G.form.who = [v]; else G.form.who = G.form.who.includes(v) ? G.form.who.filter((x) => x !== v) : [...G.form.who, v]; renderModal(); }
+      else if (a === 'edit') {
+        const kind = el.dataset.kind;
+        const src = kind === 'taak' ? G.fam.allTasks : kind === 'routine' ? G.fam.allRoutines : G.fam.goals;
+        const it = src.find((x) => x.id === id);
+        if (!it) return;
+        G.form = { ...newForm(kind), editId: id, who: [it.who], title: it.title, returnSec: G.form.sec };
+        if (kind === 'taak') Object.assign(G.form, { icon: it.icon || 'star', points: it.points, days: it.days || [0, 1, 2, 3, 4, 5, 6] });
+        if (kind === 'routine') Object.assign(G.form, { icon: it.icon || 'star', points: it.bonus, days: it.days, part: it.part, steps: it.steps.map((s) => s.title).join('\n') });
+        if (kind === 'spaardoel') G.form.points = it.target;
+        G.formError = ''; G.modal = 'new'; renderModal();
+      } else if (a === 'edit-back') { G.form = { sec: G.form.returnSec || 'taken' }; G.formError = ''; G.modal = 'settings'; renderModal(); }
       else if (a === 'nf-day') { readForm(); const v = Number(el.dataset.v); G.form.days = G.form.days.includes(v) ? G.form.days.filter((x) => x !== v) : [...G.form.days, v]; renderModal(); }
       else if (a === 'nf-pts') { readForm(); G.form.points = Math.max(0, Math.min(1000, (Number(G.form.points) || 0) + Number(el.dataset.v) * (G.form.type === 'spaardoel' ? 5 : 1))); renderModal(); }
       else if (a === 'nf-save') { await saveNew(); }
