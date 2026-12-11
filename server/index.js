@@ -413,6 +413,73 @@ app.get('/api/history/costs', wrap(async (req, res) => {
   res.json(data);
 }));
 
+// ---------- Vergelijken met andere jaren en met het gemiddelde ----------
+// Referenties (per jaar): gas per woningtype en stroom per huishoudgrootte (Milieu Centraal / energievergelijk.nl),
+// gas verdeeld over de maanden volgens het gangbare profiel (Pure Energie). Stroom: jaargemiddelde gelijk verdeeld.
+const REF_GAS = { flat: 750, tussenwoning: 990, hoekwoning: 1160, '2-onder-1-kap': 1320, vrijstaand: 1740 };
+const REF_POWER = { 1: 1900, 2: 3000, 3: 3600, 4: 4000 };
+const GAS_PROFILE = [18.1, 15.6, 13, 7.4, 2.9, 1.7, 1.5, 1.6, 2.1, 6.8, 12.3, 17.0];
+let compareCache = null;
+app.get('/api/history/compare', wrap(async (req, res) => {
+  const now = Date.now();
+  const thisYear = Number(localDate(now).slice(0, 4));
+  if (compareCache && now - compareCache.at < 30 * 60000) return res.json(withRefs(compareCache.data));
+  const p1 = detectRoles().p1;
+  const dev = p1 && homey.devices[p1];
+  const measured = { gas: {}, powerIn: {}, powerOut: {} };
+  if (dev) {
+    const caps = { gas: 'meter_gas', powerIn: 'meter_power.consumed', powerOut: 'meter_power.returned' };
+    for (const [kind, capId] of Object.entries(caps)) {
+      if (!(capId in dev.caps)) continue;
+      const [y, m] = await Promise.all([homey.meterSeries(p1, capId, 'lastYear').catch(() => []), homey.meterSeries(p1, capId, 'last31Days').catch(() => [])]);
+      const cur = Number(dev.caps[capId]);
+      const series = [...y, ...m, ...(Number.isFinite(cur) ? [{ t: now, v: cur }] : [])].sort((a, b) => a.t - b.t).filter((x, i, l) => i === 0 || x.v >= l[i - 1].v - 0.001);
+      for (const year of [thisYear - 1, thisYear]) {
+        const months = [];
+        for (let mo = 1; mo <= 12; mo++) {
+          const start = localMs(`${year}-${String(mo).padStart(2, '0')}-01`);
+          const end = mo === 12 ? localMs(`${year + 1}-01-01`) : localMs(`${year}-${String(mo + 1).padStart(2, '0')}-01`);
+          if (start > now || !series.length || series[0].t > start + 86400000) { months.push(null); continue; } // geen meting vanaf het begin van de maand
+          const u = usage(series, start, Math.min(end, now));
+          months.push(u == null ? null : Math.round(u * 10) / 10);
+        }
+        measured[kind][year] = months;
+      }
+    }
+  }
+  const data = { thisYear, month: Number(localDate(now).slice(5, 7)), measured };
+  compareCache = { at: now, data };
+  res.json(withRefs(data));
+}));
+function withRefs(data) {
+  const house = settings.house || { type: 'vrijstaand', persons: 3 };
+  const refGas = REF_GAS[house.type] || REF_GAS.vrijstaand;
+  const refPower = REF_POWER[Math.min(4, house.persons)] || 3600;
+  // Ingevulde cijfers gaan voor op de (onvolledige) metingen; metingen vullen aan waar niets is ingevuld
+  const merged = {};
+  for (const kind of ['gas', 'powerIn', 'powerOut']) {
+    merged[kind] = {};
+    const given = (settings.history || {})[kind] || {};
+    const years = new Set([...Object.keys(given), ...Object.keys(data.measured[kind] || {})]);
+    for (const y of years) {
+      const g = given[y] || []; const m = (data.measured[kind] || {})[y] || [];
+      merged[kind][y] = Array.from({ length: 12 }, (_, i) => (g[i] != null ? { v: g[i], src: 'ingevuld' } : (m[i] != null ? { v: m[i], src: 'gemeten' } : null)));
+    }
+  }
+  return {
+    ...data,
+    house,
+    data: merged,
+    ref: {
+      gas: GAS_PROFILE.map((p) => Math.round((refGas * p) / 10) / 10),
+      gasYear: refGas,
+      powerIn: Array(12).fill(Math.round(refPower / 12)),
+      powerYear: refPower,
+      source: 'Milieu Centraal / energievergelijk.nl (jaargemiddelden), maandverdeling gas: Pure Energie',
+    },
+  };
+}
+
 // ---------- Datalogger ----------
 app.get('/api/log/status', (req, res) => res.json(datalog.status()));
 app.get('/api/log/files', (req, res) => {
@@ -637,6 +704,9 @@ app.delete('/api/agenda/:who/:id', wrap(async (req, res) => {
 
 app.get('/api/settings', (req, res) => res.json(settings));
 app.put('/api/settings', (req, res) => {
+  try { return saveSettings(req, res); } catch (err) { return res.status(400).json({ error: err.message }); }
+});
+function saveSettings(req, res) {
   const next = { ...settings };
   if (req.body && ['light', 'dark', 'auto'].includes(req.body.theme)) next.theme = req.body.theme;
   if (req.body && req.body.layout && typeof req.body.layout === 'object') next.layout = req.body.layout;
@@ -649,11 +719,37 @@ app.put('/api/settings', (req, res) => {
       next[k] = v;
     }
   }
+  // Woning (voor de referentie) en verbruik van eerdere jaren per maand
+  if (req.body && req.body.house && typeof req.body.house === 'object') {
+    const types = ['flat', 'tussenwoning', 'hoekwoning', '2-onder-1-kap', 'vrijstaand'];
+    const h = req.body.house;
+    next.house = { type: types.includes(h.type) ? h.type : 'vrijstaand', persons: Math.min(8, Math.max(1, Math.round(Number(h.persons) || 3))) };
+  }
+  if (req.body && req.body.history && typeof req.body.history === 'object') {
+    const hist = { ...(next.history || {}) };
+    for (const kind of ['gas', 'powerIn', 'powerOut']) {
+      const years = req.body.history[kind];
+      if (!years || typeof years !== 'object') continue;
+      hist[kind] = { ...(hist[kind] || {}) };
+      for (const [y, months] of Object.entries(years)) {
+        if (!/^20\d\d$/.test(y)) continue;
+        if (months === null) { delete hist[kind][y]; continue; }
+        if (!Array.isArray(months) || months.length !== 12) return res.status(400).json({ error: 'Twaalf maanden verwacht' });
+        hist[kind][y] = months.map((m) => {
+          if (m === '' || m === null || m === undefined) return null;
+          const v = Number(String(m).replace(',', '.'));
+          if (!Number.isFinite(v) || v < 0 || v > 100000) throw new Error('Ongeldige waarde');
+          return Math.round(v * 100) / 100;
+        });
+      }
+    }
+    next.history = hist;
+  }
   settings = next;
   writeSettings(settings);
   broadcast({ type: 'settings', settings });
-  res.json(settings);
-});
+  return res.json(settings);
+}
 
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], maxAge: 0 }));
 

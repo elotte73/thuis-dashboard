@@ -93,7 +93,7 @@
     if (ui.tab === 'energie') {
       // Niet opnieuw tekenen terwijl iemand de gasprijs aan het typen is
       const act = document.activeElement;
-      const typing = act && act.closest && (act.closest('.cost-form') || act.closest('.zp-login'));
+      const typing = act && act.closest && (act.closest('.cost-form') || act.closest('.zp-login') || act.closest('.cmp-form') || act.closest('.cmp-house'));
       if (!typing) { const h = energie(); if (h !== ui.lastEnHtml) { $('#tab-energie').innerHTML = h; ui.lastEnHtml = h; } }
     }
     if (ui.tab === 'muziek' && !ui.sliding) {
@@ -340,6 +340,8 @@
 
       ${priceCard()}
 
+      ${compareCard()}
+
       ${logCard()}
 
       <section class="card s4">
@@ -385,6 +387,7 @@
     try { S.gas = await api('GET', '/api/history/gas'); schedule(); } catch (e) { /* stil */ }
     try { S.zp = await api('GET', '/api/zonneplan'); schedule(); } catch (e) { /* stil */ }
     try { S.log = await api('GET', '/api/log/status'); schedule(); } catch (e) { /* stil */ }
+    try { S.cmp = await api('GET', '/api/history/compare'); schedule(); } catch (e) { /* stil */ }
     try { S.costs = await api('GET', '/api/history/costs'); schedule(); } catch (e) { /* stil */ }
   }
 
@@ -508,6 +511,91 @@
         </div>
         <div class="pchart">${bars}</div>
         <div class="legend"><span><i class="g-low"></i>Goedkoop</span><span><i class="g-normal"></i>Normaal</span><span><i class="g-high"></i>Duur</span><span class="muted">Prijzen inclusief belastingen</span></div>
+      </section>`;
+  }
+
+  // ----- Vergelijken: dit jaar, een ander jaar en het gemiddelde voor jouw woning -----
+  const MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+  function compareCard() {
+    const c = S.cmp;
+    if (!c || !c.data) return '';
+    if (ui.cmpEdit) return compareForm(c);
+    const kind = ui.cmpKind || 'gas';
+    const key = kind === 'gas' ? 'gas' : 'powerIn';
+    const unit = kind === 'gas' ? 'm³' : 'kWh';
+    const years = Object.keys(c.data[key] || {}).filter((y) => (c.data[key][y] || []).some((x) => x)).sort().reverse();
+    const yA = String(ui.cmpYear || c.thisYear);
+    const yB = String(ui.cmpYearB || (Number(yA) - 1));
+    const A = c.data[key][yA] || []; const B = c.data[key][yB] || [];
+    const ref = c.ref[key] || [];
+    const val = (x) => (x ? x.v : null);
+    const max = Math.max(1, ...A.map(val).filter((v) => v != null), ...B.map(val).filter((v) => v != null), ...ref);
+    // samenvatting over de maanden die in beide jaren bekend zijn
+    const both = A.map((x, i) => (x && B[i] ? i : -1)).filter((i) => i >= 0);
+    // De lopende maand is nog niet compleet: tel van het andere jaar (en het gemiddelde) alleen het deel tot vandaag mee
+    const nowD = new Date();
+    const curIdx = c.month - 1;
+    const frac = (nowD.getDate() - 1 + nowD.getHours() / 24) / new Date(nowD.getFullYear(), c.month, 0).getDate();
+    const part = (year, i) => (Number(year) === c.thisYear && i === curIdx ? 1 : null);
+    const sum = (arr, idx, scaleFor) => idx.reduce((s, i) => s + (val(arr[i]) || 0) * (scaleFor && part(scaleFor, i) ? frac : 1), 0);
+    // Is jaar A het lopende jaar, dan wordt B in de lopende maand naar rato meegeteld, en omgekeerd
+    const sumA = sum(A, both, yB); const sumB = sum(B, both, yA);
+    const knownA = A.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
+    const refKnown = knownA.reduce((s, i) => s + (ref[i] || 0) * (part(yA, i) ? frac : 1), 0);
+    const pct = (a2, b2) => (b2 ? Math.round(((a2 - b2) / b2) * 100) : null);
+    const pctTxt = (p) => (p == null ? '' : `<b class="${p > 0 ? 'up' : 'down'}">${p > 0 ? '+' : ''}${p}%</b>`);
+    const fmt = (v) => (v == null ? '–' : `${nl(v, 0)} ${unit}`);
+    const cols = MONTHS.map((m, i) => {
+      const a2 = val(A[i]); const b2 = val(B[i]); const r = ref[i];
+      const tip = `${m}: ${yA} ${fmt(a2)} · ${yB} ${fmt(b2)} · gemiddeld ${fmt(r)}${A[i] && A[i].src === 'ingevuld' ? ' (ingevuld)' : ''}`;
+      return `<div class="ccol" title="${esc(tip)}">
+          <div class="cbars">
+            ${r ? `<i class="cref" style="bottom:${(r / max) * 100}%"></i>` : ''}
+            <div class="cb b" style="height:${b2 ? (b2 / max) * 100 : 0}%"></div>
+            <div class="cb a ${A[i] && A[i].src === 'gemeten' ? 'meas' : ''}" style="height:${a2 ? (a2 / max) * 100 : 0}%">${a2 ? `<span>${nl(a2, 0)}</span>` : ''}</div>
+          </div>
+          <span class="cm">${m}</span>
+        </div>`;
+    }).join('');
+    const yearOpts = (sel, name) => `<select class="field csel" data-cmpyear="${name}">${[...new Set([...years, String(c.thisYear), String(c.thisYear - 1)])].sort().reverse().map((y) => `<option ${y === sel ? 'selected' : ''}>${y}</option>`).join('')}</select>`;
+    const typeNl = { flat: 'flat', tussenwoning: 'tussenwoning', hoekwoning: 'hoekwoning', '2-onder-1-kap': '2-onder-1-kap', vrijstaand: 'vrijstaande woning' };
+    return `<section class="card s12">
+        <div class="card-head"><h2>Vergelijken</h2>
+          <span class="cmp-ctl"><span class="seg">${[['gas', 'Gas'], ['power', 'Stroom']].map(([k, l]) => `<button type="button" class="${kind === k ? 'on' : ''}" data-cmpkind="${k}">${l}</button>`).join('')}</span>
+          ${yearOpts(yA, 'a')}<span class="muted">tegen</span>${yearOpts(yB, 'b')}
+          <button type="button" class="linkbtn" data-cmp="edit">Gegevens invullen</button></span></div>
+        <div class="cmp-sum">
+          <div><span class="label">${yA}${both.length ? ` · ${MONTHS[both[0]]}${both.length > 1 ? `–${MONTHS[both[both.length - 1]]}` : ''}${both.includes(curIdx) && (Number(yA) === c.thisYear || Number(yB) === c.thisYear) ? ' t/m vandaag' : ''}` : ''}</span><strong>${fmt(both.length ? sumA : null)}</strong><small>${both.length ? `${pctTxt(pct(sumA, sumB))} t.o.v. ${yB}` : ''}</small></div>
+          <div><span class="label">${yB}, zelfde periode</span><strong>${fmt(both.length ? sumB : null)}</strong></div>
+          <div><span class="label">Gemiddeld ${esc(typeNl[c.house.type] || '')}${kind === 'power' ? `, ${c.house.persons} pers.` : ''}</span><strong>${fmt(knownA.length ? refKnown : null)}</strong><small>${knownA.length ? `${pctTxt(pct(sum(A, knownA), refKnown))} t.o.v. gemiddeld` : ''} · jaar ${fmt(kind === 'gas' ? c.ref.gasYear : c.ref.powerYear)}</small></div>
+        </div>
+        ${both.length ? '' : `<div class="zp-warn">Voor ${yB} zijn nog geen cijfers. Vul ze in via "Gegevens invullen".</div>`}
+        <div class="cchart">${cols}</div>
+        <div class="legend"><span><i style="background:var(--accent)"></i>${yA}</span><span><i style="background:var(--muted);opacity:.45"></i>${yB}</span><span><i class="lref"></i>Gemiddelde</span>${kind === 'power' ? '<span class="muted">Afname van het net (met laden van de auto)</span>' : ''}</div>
+        <small class="muted">Gemiddelden: ${esc(c.ref.source)}. ${kind === 'power' ? 'Het stroomgemiddelde is zonder elektrische auto en zonnepanelen; jouw afname ligt daardoor hoger.' : 'Een koudere maand mag meer verbruiken; weercorrectie volgt.'} Gemeten waarden komen van de P1-meter via Homey (sinds half november), de rest is ingevuld.</small>
+      </section>`;
+  }
+
+  function compareForm(c) {
+    const y = String(ui.cmpEditYear || (c.thisYear - 1));
+    const row = (kind, label, unit) => {
+      const given = ((S.settings.history || {})[kind] || {})[y] || [];
+      const meas = (c.measured[kind] || {})[y] || [];
+      return `<tr><th>${label}<small>${unit}</small></th>${MONTHS.map((m, i) => `<td><input class="field cin" data-kind="${kind}" data-m="${i}" inputmode="decimal" value="${given[i] == null ? '' : String(given[i]).replace('.', ',')}" placeholder="${meas[i] == null ? '' : String(meas[i]).replace('.', ',')}"></td>`).join('')}</tr>`;
+    };
+    const h = c.house;
+    return `<section class="card s12">
+        <div class="card-head"><h2>Verbruik invullen</h2>
+          <span class="cmp-ctl">Jaar <select class="field csel" data-cmpedityear="1">${Array.from({ length: 6 }, (_, i) => String(c.thisYear - i)).map((yy) => `<option ${yy === y ? 'selected' : ''}>${yy}</option>`).join('')}</select></span></div>
+        <div class="cmp-form-wrap"><table class="cmp-form"><thead><tr><th></th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}</tr></thead><tbody>
+          ${row('gas', 'Gas', 'm³')}${row('powerIn', 'Stroom afname', 'kWh')}${row('powerOut', 'Stroom teruglevering', 'kWh')}
+        </tbody></table></div>
+        <div class="cmp-house">
+          <label>Woningtype <select id="cmp-type" class="field">${['flat', 'tussenwoning', 'hoekwoning', '2-onder-1-kap', 'vrijstaand'].map((t) => `<option ${t === h.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label>Personen <input id="cmp-pers" class="field" inputmode="numeric" value="${h.persons}"></label>
+        </div>
+        <small class="muted">Lege vakjes laten de gemeten waarde staan (lichtgrijs). Getallen met een komma mogen.</small>
+        <div class="gz-foot" style="justify-content:flex-end"><button type="button" class="btn" data-cmp="cancel">Annuleren</button><button type="button" class="btn primary" data-cmp="save">Opslaan</button></div>
       </section>`;
   }
 
@@ -1165,7 +1253,33 @@
   }, true);
 
   // ---------- klikken ----------
+  document.addEventListener('change', (ev) => {
+    const ys = ev.target.closest('[data-cmpyear]');
+    if (ys) { if (ys.dataset.cmpyear === 'a') ui.cmpYear = ys.value; else ui.cmpYearB = ys.value; ui.lastEnHtml = ''; schedule(); return; }
+    const ye = ev.target.closest('[data-cmpedityear]');
+    if (ye) { ui.cmpEditYear = ye.value; ui.lastEnHtml = ''; schedule(); }
+  });
   document.addEventListener('click', async (ev) => {
+    const ck = ev.target.closest('[data-cmpkind]');
+    if (ck) { ui.cmpKind = ck.dataset.cmpkind; ui.lastEnHtml = ''; schedule(); return; }
+    const cb2 = ev.target.closest('[data-cmp]');
+    if (cb2) {
+      const k = cb2.dataset.cmp;
+      if (k === 'edit') ui.cmpEdit = true;
+      else if (k === 'cancel') ui.cmpEdit = false;
+      else if (k === 'save') {
+        const y = String(ui.cmpEditYear || (S.cmp.thisYear - 1));
+        const hist = { gas: {}, powerIn: {}, powerOut: {} };
+        for (const kind of Object.keys(hist)) hist[kind][y] = Array.from({ length: 12 }, (_, i) => { const el = document.querySelector(`.cin[data-kind="${kind}"][data-m="${i}"]`); return el ? el.value.trim() : ''; });
+        try {
+          S.settings = await api('PUT', '/api/settings', { history: hist, house: { type: $('#cmp-type').value, persons: $('#cmp-pers').value } });
+          S.cmp = await api('GET', '/api/history/compare');
+          ui.cmpEdit = false;
+          if (window.tdToast) window.tdToast(`Verbruik ${y} opgeslagen`);
+        } catch (err) { if (window.tdToast) window.tdToast(err.message); }
+      }
+      ui.lastEnHtml = ''; schedule(); return;
+    }
     const zb = ev.target.closest('[data-zp]');
     if (zb) {
       const k = zb.dataset.zp;

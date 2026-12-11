@@ -545,3 +545,28 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 }
 
 .logcard { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 12px 18px; font-size: 13px; }
+
+.cmp-ctl { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.csel { padding: 5px 8px; width: auto; font-size: 13px; }
+.cmp-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.cmp-sum > div { background: var(--chip); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.cmp-sum .label { font-size: 12px; color: var(--muted); } .cmp-sum strong { font-size: 20px; } .cmp-sum small { font-size: 12px; color: var(--muted); }
+.cmp-sum b.up { color: #DC2626; } .cmp-sum b.down { color: #16A34A; }
+.cchart { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; height: 190px; margin-bottom: 8px; }
+.ccol { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cbars { position: relative; flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 3px; }
+.cb { width: 42%; border-radius: 3px 3px 0 0; position: relative; }
+.cb.a { background: var(--accent); } .cb.a.meas { background: repeating-linear-gradient(135deg, var(--accent) 0 6px, color-mix(in srgb, var(--accent) 70%, transparent) 6px 9px); }
+.cb.b { background: var(--muted); opacity: .45; }
+.cb span { position: absolute; top: -16px; left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 600; white-space: nowrap; color: var(--text); }
+.cref { position: absolute; left: 2px; right: 2px; border-top: 2px dashed var(--text); opacity: .55; }
+.cm { text-align: center; font-size: 11px; color: var(--muted); }
+.legend i.lref { display: inline-block; width: 14px; height: 0; border-top: 2px dashed var(--text); opacity: .6; background: none !important; vertical-align: middle; }
+.cmp-form-wrap { overflow-x: auto; margin-bottom: 10px; }
+.cmp-form { border-collapse: collapse; width: 100%; min-width: 760px; }
+.cmp-form th { font-size: 12px; color: var(--muted); font-weight: 600; text-align: left; padding: 4px; white-space: nowrap; }
+.cmp-form th small { display: block; font-weight: 400; }
+.cmp-form td { padding: 3px; } .cmp-form input { width: 100%; min-width: 52px; padding: 6px; font-size: 13px; text-align: right; }
+.cmp-house { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.cmp-house label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); } .cmp-house input { width: 60px; }
+@media (max-width: 720px) { .cmp-sum { grid-template-columns: 1fr; } .cb span { display: none; } }
