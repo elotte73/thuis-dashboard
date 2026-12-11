@@ -93,7 +93,7 @@
     if (ui.tab === 'energie') {
       // Niet opnieuw tekenen terwijl iemand de gasprijs aan het typen is
       const act = document.activeElement;
-      const typing = act && act.closest && act.closest('.cost-form');
+      const typing = act && act.closest && (act.closest('.cost-form') || act.closest('.zp-login'));
       if (!typing) { const h = energie(); if (h !== ui.lastEnHtml) { $('#tab-energie').innerHTML = h; ui.lastEnHtml = h; } }
     }
     if (ui.tab === 'muziek' && !ui.sliding) {
@@ -338,6 +338,8 @@
 
       ${costCard()}
 
+      ${priceCard()}
+
       <section class="card s4">
         <div class="card-head"><h2>Zonnepanelen</h2><span>${r.solar ? esc(dev(r.solar).name) : ''}</span></div>
         <div class="kvlist">
@@ -379,6 +381,7 @@
   async function loadHistory() {
     try { S.history = await api('GET', '/api/history/today'); schedule(); } catch (e) { /* stil */ }
     try { S.gas = await api('GET', '/api/history/gas'); schedule(); } catch (e) { /* stil */ }
+    try { S.zp = await api('GET', '/api/zonneplan'); schedule(); } catch (e) { /* stil */ }
     try { S.costs = await api('GET', '/api/history/costs'); schedule(); } catch (e) { /* stil */ }
   }
 
@@ -415,16 +418,106 @@
 
   const eur = (v) => (v == null ? '–' : `€ ${v.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
   const numStr = (v) => (v == null || v === 0 ? '' : String(v).replace('.', ','));
+  // ----- Energiekosten: met Zonneplan-koppeling de echte prijzen, anders de zelf ingevulde -----
   function costCard() {
+    const c = S.costs;
+    if (ui.zpSetup) return zpLoginCard();
+    const z = c && c.zonneplan;
+    if (z && !z.error && !ui.costEdit) return zpCostCard(c, z);
+    return manualCostCard();
+  }
+
+  const zpConnected = () => Boolean(S.zp && S.zp.status && S.zp.status.connected);
+  const hhmm = (t) => (t ? new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' }) : '–');
+  const dshort = (d) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '–');
+
+  function zpLoginCard() {
+    const step = ui.zpStep || 'email';
+    return `<section class="card s12">
+        <div class="card-head"><h2>Zonneplan koppelen</h2><button type="button" class="linkbtn" data-zp="close">Annuleren</button></div>
+        <div class="zp-login">
+          ${step === 'email' ? `
+          <p>Vul het e-mailadres van je Zonneplan-account in. Zonneplan mailt je dan een eenmalige code. Een wachtwoord is niet nodig.</p>
+          <div class="zp-row"><input id="zp-email" class="field" type="email" autocomplete="email" placeholder="naam@voorbeeld.nl" value="${esc(ui.zpEmail || '')}"><button type="button" class="btn primary" data-zp="code">Code sturen</button></div>` : `
+          <p>Zonneplan heeft een code gemaild naar <b>${esc(ui.zpEmail || '')}</b>. Vul die hieronder in.</p>
+          <div class="zp-row"><input id="zp-code" class="field" inputmode="numeric" autocomplete="one-time-code" placeholder="Code uit de e-mail"><button type="button" class="btn primary" data-zp="verify">Koppelen</button></div>
+          <button type="button" class="linkbtn" data-zp="again">Andere e-mail of nieuwe code</button>`}
+          ${ui.zpError ? `<p class="zp-err">${esc(ui.zpError)}</p>` : ''}
+          <small class="muted">De koppeling gebruikt dezelfde verbinding als de Zonneplan-app (en Home Assistant). De login blijft alleen op je NAS bewaard.</small>
+        </div>
+      </section>`;
+  }
+
+  function zpCostCard(c, z) {
+    const st = S.settings || {};
+    const month = new Date().toLocaleDateString('nl-NL', { month: 'long', timeZone: 'Europe/Amsterdam' });
+    const pFixed = st.powerFixed || 0; const gFixed = st.gasFixed || 0;
+    const add = (v, f) => (v == null ? null : v + f);
+    const block = (cls, title, fc, soFar, lines) => `<div class="cost-block ${cls}">
+        <span class="cost-title">${title}</span>
+        <div class="cost-row"><span>Verwachting ${esc(month)}</span><strong>${eur(fc)}</strong></div>
+        <div class="cost-row small"><span>Tot nu</span><span>${eur(soFar)}</span></div>
+        ${lines.map((l) => `<div class="cost-row small muted"><span>${l[0]}</span><span>${l[1]}</span></div>`).join('')}
+      </div>`;
+    const kwh = (v) => (v == null ? '–' : `${nl(v, 1)} kWh`);
+    const s = z.settled || {};
+    const warn = !z.reliable ? `<div class="zp-warn">Let op: de Zonneplan-prijzen zijn ${z.stale ? 'verouderd' : 'niet beschikbaar voor dit moment'}${z.fetchedAt ? ` (laatst opgehaald ${hhmm(z.fetchedAt)})` : ''}. De bedragen kunnen afwijken.</div>` : '';
+    return `<section class="card s12">
+        <div class="card-head"><h2>Energiekosten ${esc(month)}</h2>
+          <span class="zp-src"><i class="zp-dot ${z.reliable ? 'ok' : 'bad'}"></i>Zonneplan${z.fetchedAt ? ` · ${hhmm(z.fetchedAt)}` : ''} · <button type="button" class="linkbtn" data-cost="edit">Vaste kosten</button> · <button type="button" class="linkbtn" data-zp="manage">Koppeling</button></span></div>
+        ${warn}
+        <div class="cost-grid">
+          ${block('c-power', 'Stroom', add(z.forecast.power, pFixed), add(z.month.power, pFixed * ((c.consumed && c.consumed.dayOfMonth) || 1) / ((c.consumed && c.consumed.daysInMonth) || 30)), [['Vandaag', `${eur(z.today.power)} · ${kwh(z.today.kwhIn)} af${z.today.kwhOut ? `, ${kwh(z.today.kwhOut)} terug` : ''}`], ['Afgerekend door Zonneplan', s.powerThrough ? `t/m ${dshort(s.powerThrough)}: ${eur(s.power)}` : 'nog niets'], ['Daarna live berekend', eur(z.live.power)]])}
+          ${block('c-gas', 'Gas', add(z.forecast.gas, gFixed), add(z.month.gas, gFixed * ((c.gas && c.gas.dayOfMonth) || 1) / ((c.gas && c.gas.daysInMonth) || 30)), [['Vandaag', `${eur(z.today.gas)} · ${m3(z.today.m3, 1)}`], ['Afgerekend door Zonneplan', s.gasThrough ? `t/m ${dshort(s.gasThrough)}: ${eur(s.gas)}` : 'nog niets'], ['Daarna live berekend', eur(z.live.gas)]])}
+          ${block('c-total', 'Totaal', add(z.forecast.total, pFixed + gFixed), z.month.total, [['Nu', z.nowPerHour == null ? '–' : `${eur(Math.abs(z.nowPerHour))} per uur ${z.nowPerHour < 0 ? 'opbrengst' : ''}`], ['Vaste kosten', `${eur(pFixed + gFixed)} /mnd`]])}
+        </div>
+        <small class="muted">Afgerekende dagen komen rechtstreeks van Zonneplan (die cijfers lopen meestal een dag achter). De dagen daarna rekent het dashboard uit met je P1-meter en de Zonneplan-prijs per uur${z.saldering ? '; teruglevering tegen dezelfde prijs (salderen, tot 1 januari 2027)' : '; teruglevering tegen de marktprijs'}. Verwachting = tot nu + hetzelfde dagtempo voor de rest van de maand.${z.live.unpricedKwh ? ` ${nl(z.live.unpricedKwh, 1)} kWh kon niet geprijsd worden.` : ''}${z.live.rejectedHours ? ` ${z.live.rejectedHours} uur met een onmogelijke meterwaarde is overgeslagen.` : ''}</small>
+      </section>`;
+  }
+
+  // Prijskaart: stroomprijs per uur (vandaag en morgen) en de gasprijs van vandaag
+  function priceCard() {
+    const zp = S.zp;
+    if (!zp || !zp.status || !zp.status.connected) return '';
+    const p = zp.prices || {};
+    const now = Date.now();
+    const hours = (p.hours || []).filter((h) => h.end > now - 2 * 3600000);
+    const max = Math.max(0.01, ...hours.map((h) => h.incl));
+    const min = Math.min(0, ...hours.map((h) => h.incl));
+    const range = max - min || 1;
+    const groupNl = { low: 'Goedkoop', normal: 'Normaal', high: 'Duur' };
+    const cur = p.now;
+    const ct = (v) => (v == null ? '–' : `${(v * 100).toLocaleString('nl-NL', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ct`);
+    const bars = hours.map((h) => {
+      const isNow = h.start <= now && now < h.end;
+      const hgt = ((h.incl - min) / range) * 100;
+      const label = new Date(h.start).toLocaleTimeString('nl-NL', { hour: '2-digit', timeZone: 'Europe/Amsterdam' });
+      return `<div class="pcol ${isNow ? 'now' : ''} g-${h.group || 'normal'}" title="${esc(label)}:00 · ${ct(h.incl)}/kWh"><div class="pbar" style="height:${Math.max(2, hgt)}%"></div><span>${label.slice(0, 2)}</span></div>`;
+    }).join('');
+    const until = p.pricesUntil ? new Date(p.pricesUntil - 1).toLocaleString('nl-NL', { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' }) : '–';
+    return `<section class="card s12">
+        <div class="card-head"><h2>Zonneplan-prijzen</h2><span class="zp-src"><i class="zp-dot ${p.reliable ? 'ok' : 'bad'}"></i>${p.reliable ? `bijgewerkt ${hhmm(p.fetchedAt)}` : (p.stale ? 'verouderd' : 'geen prijs voor nu')} · bekend t/m ${esc(until)}</span></div>
+        ${!p.reliable ? `<div class="zp-warn">${esc(p.error || 'Geen actuele prijs. Niet op sturen tot dit weer groen is.')}</div>` : ''}
+        <div class="price-top">
+          <div class="pnow g-${(cur && cur.group) || 'normal'}"><span class="label">Stroom nu${cur && cur.quarter ? ' (dit kwartier)' : ''}</span><strong>${ct(cur && cur.incl)}</strong><small>per kWh · ${esc(groupNl[cur && cur.group] || '–')}</small></div>
+          <div><span class="label">Volgend uur</span><strong>${ct(p.next && p.next.incl)}</strong><small>${esc(groupNl[p.next && p.next.group] || '')}</small></div>
+          <div><span class="label">Gas vandaag</span><strong>${p.gas ? eur(p.gas.incl) : '–'}</strong><small>per m³</small></div>
+        </div>
+        <div class="pchart">${bars}</div>
+        <div class="legend"><span><i class="g-low"></i>Goedkoop</span><span><i class="g-normal"></i>Normaal</span><span><i class="g-high"></i>Duur</span><span class="muted">Prijzen inclusief belastingen</span></div>
+      </section>`;
+  }
+
+  function manualCostCard() {
     const c = S.costs;
     if (!c || !c.available) return '';
     const st = S.settings || {};
     const month = new Date().toLocaleDateString('nl-NL', { month: 'long', timeZone: 'Europe/Amsterdam' });
-    const needSetup = st.gasPrice == null || st.powerPrice == null;
+    const needSetup = !zpConnected() && (st.gasPrice == null || st.powerPrice == null);
     if (ui.costEdit || needSetup) {
       const f = (id, label, val, ph, unit) => `<label>${label}<span>€ <input id="${id}" class="field" inputmode="decimal" value="${numStr(val)}" placeholder="${ph}"> ${unit}</span></label>`;
       return `<section class="card s12">
-        <div class="card-head"><h2>Energiekosten</h2><span>Prijzen instellen</span></div>
+        <div class="card-head"><h2>Energiekosten</h2><span>${zpConnected() ? 'Vaste kosten en reserveprijzen' : '<button type="button" class="btn primary" data-zp="open">Zonneplan koppelen</button>'}</span></div>
         <div class="cost-form">
           <div><b>Stroom</b>${f('pw-price', 'Prijs per kWh (alles erin)', st.powerPrice, '0,25', '/kWh')}${f('pw-return', 'Terugleververgoeding per kWh', st.powerReturn, '0,25', '/kWh')}${f('pw-fixed', 'Vaste kosten per maand', st.powerFixed, '0', '/mnd')}</div>
           <div><b>Gas</b>${f('gas-price', 'Prijs per m³ (alles erin)', st.gasPrice, '1,25', '/m³')}${f('gas-fixed', 'Vaste kosten per maand', st.gasFixed, '0', '/mnd')}</div>
@@ -452,7 +545,7 @@
     const kwh = (v) => (v == null ? '–' : `${nl(v, 0)} kWh`);
     const rough = (P && P.forecastRough) || (G && G.forecastRough);
     return `<section class="card s12">
-        <div class="card-head"><h2>Energiekosten ${esc(month)}</h2><button type="button" class="linkbtn" data-cost="edit">Prijzen aanpassen</button></div>
+        <div class="card-head"><h2>Energiekosten ${esc(month)}</h2><span><button type="button" class="linkbtn" data-zp="open">Zonneplan koppelen</button> · <button type="button" class="linkbtn" data-cost="edit">Prijzen aanpassen</button></span></div>
         <div class="cost-grid">
           ${block('c-power', 'Stroom', powerSoFar, powerFc, [['Afname tot nu', kwh(P && P.month)], ['Teruglevering tot nu', kwh(R && R.month)], ['Verwacht netto', kwh(P && P.forecast != null ? P.forecast - ((R && R.forecast) || 0) : null)]])}
           ${block('c-gas', 'Gas', gasSoFar, gasFc, [['Verbruik tot nu', m3(G && G.month, 1)], ['Gemiddeld per dag', m3(G && G.avgDay)], ['Verwacht verbruik', m3(G && G.forecast, 0)]])}
@@ -1057,13 +1150,45 @@
 
   // ---------- klikken ----------
   document.addEventListener('click', async (ev) => {
+    const zb = ev.target.closest('[data-zp]');
+    if (zb) {
+      const k = zb.dataset.zp;
+      const toast = (m) => window.tdToast && window.tdToast(m);
+      try {
+        if (k === 'open') { ui.zpSetup = true; ui.zpStep = 'email'; ui.zpError = ''; ui.costEdit = false; }
+        else if (k === 'close') { ui.zpSetup = false; ui.zpError = ''; }
+        else if (k === 'again') { ui.zpStep = 'email'; ui.zpError = ''; }
+        else if (k === 'code') {
+          ui.zpEmail = $('#zp-email').value.trim();
+          zb.disabled = true;
+          await api('POST', '/api/zonneplan/code', { email: ui.zpEmail });
+          ui.zpStep = 'code'; ui.zpError = '';
+          toast('Code verstuurd. Kijk in je mail.');
+        } else if (k === 'verify') {
+          zb.disabled = true;
+          await api('POST', '/api/zonneplan/verify', { code: $('#zp-code').value.trim() });
+          ui.zpSetup = false; ui.zpError = '';
+          toast('Zonneplan gekoppeld');
+          setTimeout(loadHistory, 1500);
+        } else if (k === 'manage') {
+          // Ontkoppelen pas bij een tweede tik binnen 6 seconden (geen pop-up nodig)
+          if (!ui.zpManage) { ui.zpManage = true; toast('Tik binnen 6 seconden nog een keer op "Koppeling" om Zonneplan te ontkoppelen'); setTimeout(() => { ui.zpManage = false; }, 6000); return; }
+          ui.zpManage = false;
+          await api('POST', '/api/zonneplan/logout', {});
+          toast('Zonneplan ontkoppeld');
+          loadHistory();
+        }
+      } catch (err) { ui.zpError = err.message; zb.disabled = false; }
+      ui.lastEnHtml = ''; schedule();
+      return;
+    }
     const cb = ev.target.closest('[data-cost]');
     if (cb) {
       const k = cb.dataset.cost;
       if (k === 'edit') { ui.costEdit = true; schedule(); return; }
       if (k === 'cancel') { ui.costEdit = false; schedule(); return; }
       const v = (id) => ($(`#${id}`) ? $(`#${id}`).value.trim() : '');
-      if (!v('pw-price') || !v('gas-price')) { if (window.tdToast) window.tdToast('Vul in elk geval de stroom- en gasprijs in'); return; }
+      if (!zpConnected() && (!v('pw-price') || !v('gas-price'))) { if (window.tdToast) window.tdToast('Vul in elk geval de stroom- en gasprijs in'); return; }
       try {
         S.settings = await api('PUT', '/api/settings', { powerPrice: v('pw-price'), powerReturn: v('pw-return'), powerFixed: v('pw-fixed'), gasPrice: v('gas-price'), gasFixed: v('gas-fixed') });
         ui.costEdit = false; schedule();

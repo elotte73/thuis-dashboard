@@ -11,6 +11,7 @@ const { SonosLocal } = require('./sonos');
 const { SpotifyClient } = require('./spotify');
 const { FamilyStore, today: familyToday, addDays } = require('./family');
 const { Calendars } = require('./calendars');
+const { Zonneplan } = require('./zonneplan');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOMEY_ADDRESS = (process.env.HOMEY_ADDRESS || '').replace(/\/$/, '');
@@ -118,6 +119,11 @@ const family = new FamilyStore({ dataDir: DATA_DIR });
 const calendars = MOCK && process.env.CAL_MOCK === '1'
   ? new (require('./mock').MockCalendars)(family)
   : new Calendars({ dataDir: DATA_DIR, family });
+const zonneplan = new Zonneplan({ dataDir: DATA_DIR }); // testen kan met ZONNEPLAN_API naar een nagebootste server
+// Prijzen bijhouden: de koppeling bepaalt zelf of er iets opgehaald moet worden (zuinig met verzoeken)
+setInterval(() => { if (zonneplan.needsPriceRefresh()) zonneplan.refreshPrices().catch(() => {}); }, 5 * 60000);
+setTimeout(() => { if (zonneplan.connected) zonneplan.refreshPrices().catch(() => {}); }, 3000);
+
 
 function detectRoles() {
   const devs = Object.values(homey.devices);
@@ -284,6 +290,86 @@ function monthStats(series, now) {
   return { month: r(month), avgDay: r(avg), forecast: r(forecast, 10), forecastRough: rough, dayOfMonth: dd, daysInMonth };
 }
 
+// Kosten volgens Zonneplan: afgerekende dagen uit Zonneplan zelf, de rest live uit de P1-meter keer de Zonneplan-prijs
+const SALDERING_TOT = Date.parse('2027-01-01T00:00:00+01:00');
+async function zonneplanCosts(p1, dev, now) {
+  if (zonneplan.needsPriceRefresh(now)) await zonneplan.refreshPrices().catch(() => {});
+  const pv = zonneplan.priceView(now);
+  const zc = await zonneplan.refreshCosts(now).catch((err) => ({ error: err.message }));
+  const series = async (capId) => {
+    if (!(capId in dev.caps)) return [];
+    const [a, b] = await Promise.all([homey.meterSeries(p1, capId, 'last31Days').catch(() => []), homey.meterSeries(p1, capId, 'today').catch(() => [])]);
+    const cur = Number(dev.caps[capId]);
+    return [...a, ...b, ...(Number.isFinite(cur) ? [{ t: now, v: cur }] : [])].sort((x, y) => x.t - y.t).filter((x, i, arr) => i === 0 || x.v >= arr[i - 1].v - 0.001);
+  };
+  const [sIn, sOut, sGas] = await Promise.all([series('meter_power.consumed'), series('meter_power.returned'), series('meter_gas')]);
+  // Kosten over een periode: per uur verbruik keer de prijs van dat uur (of een gemiddelde als terugval)
+  // Onmogelijke uurwaarden (meterfout, sprong in de gegevens) tellen niet mee: liever niets dan iets verkeerds
+  const MAX_PER_HOUR = { in: 15, out: 15, gas: 10 };
+  const rejected = { hours: 0 };
+  const priced = (s, t1, t2, kind, fallback) => {
+    let cost = 0; let vol = 0; let missing = 0;
+    for (let t = t1; t < t2; t += 3600000) {
+      const e = Math.min(t2, t + 3600000);
+      const u = usage(s, t, e);
+      if (u == null) continue;
+      if (u > MAX_PER_HOUR[kind]) { rejected.hours += 1; continue; }
+      vol += u;
+      const pt = zonneplan.priceFor(kind === 'gas' ? 'gas' : 'power', t);
+      let price = pt ? (kind === 'out' && t >= SALDERING_TOT ? pt.excl : pt.incl) : fallback;
+      if (price == null) { missing += u; continue; }
+      if (kind === 'out') price = -price;
+      cost += u * price;
+    }
+    return { cost, vol, missing };
+  };
+  const today = localDate(now);
+  const todayStart = localMs(today);
+  const [yy, mm, dd] = today.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+  const monthStart = localMs(`${today.slice(0, 8)}01`);
+  const dayAfter = (d) => (d ? localMs(localDate(localMs(d) + 36 * 3600000)) : monthStart);
+  const ok = zc && !zc.error;
+  const pw = ok ? zc.power : null; const gs = ok ? zc.gas : null;
+  const avgIn = pw && pw.delivery ? pw.delivery.avgPrice : null;
+  const avgOut = pw && pw.production && pw.production.avgPrice != null ? -pw.production.avgPrice : null;
+  const avgGas = gs && gs.delivery ? gs.delivery.avgPrice : null;
+  // Afgerekend door Zonneplan
+  const settledPower = pw && pw.delivery && pw.delivery.cost != null ? pw.delivery.cost + ((pw.production && pw.production.cost) || 0) : null;
+  const settledGas = gs && gs.delivery && gs.delivery.cost != null ? gs.delivery.cost : null;
+  const powerLast = ok && zc.powerDays ? zc.powerDays.lastDay : null;
+  const gasLast = ok && zc.gasDays ? zc.gasDays.lastDay : null;
+  // Nog niet afgerekend: van de dag na de laatste Zonneplan-dag tot nu
+  const pFrom = Math.max(monthStart, settledPower != null ? dayAfter(powerLast) : monthStart);
+  const gFrom = Math.max(monthStart, settledGas != null ? dayAfter(gasLast) : monthStart);
+  const liveIn = priced(sIn, pFrom, now, 'in', avgIn);
+  const liveOut = priced(sOut, pFrom, now, 'out', avgOut);
+  const liveGas = priced(sGas, gFrom, now, 'gas', avgGas);
+  const tIn = priced(sIn, todayStart, now, 'in', avgIn);
+  const tOut = priced(sOut, todayStart, now, 'out', avgOut);
+  const tGas = priced(sGas, todayStart, now, 'gas', avgGas);
+  const r2 = (v) => (v == null ? null : Math.round(v * 100) / 100);
+  const powerSoFar = (settledPower || 0) + liveIn.cost + liveOut.cost;
+  const gasSoFar = (settledGas || 0) + liveGas.cost;
+  const elapsed = Math.max(0.5, (now - monthStart) / 86400000);
+  const forecast = (v) => r2(v + (v / elapsed) * Math.max(0, daysInMonth - elapsed));
+  // Live: wat kost het op dit moment per uur?
+  const watt = Number(dev.caps.measure_power);
+  const nowPrice = pv.now ? (watt >= 0 ? pv.now.incl : (now >= SALDERING_TOT ? pv.now.excl : pv.now.incl)) : null;
+  return {
+    reliable: pv.reliable,
+    stale: pv.stale,
+    fetchedAt: pv.fetchedAt,
+    settled: { powerThrough: powerLast, gasThrough: gasLast, power: r2(settledPower), gas: r2(settledGas), error: ok ? null : (zc && zc.error) || null },
+    live: { power: r2(liveIn.cost + liveOut.cost), gas: r2(liveGas.cost), unpricedKwh: r2(liveIn.missing + liveOut.missing), rejectedHours: rejected.hours },
+    today: { power: r2(tIn.cost + tOut.cost), gas: r2(tGas.cost), kwhIn: r2(tIn.vol), kwhOut: r2(tOut.vol), m3: r2(tGas.vol) },
+    month: { power: r2(powerSoFar), gas: r2(gasSoFar), total: r2(powerSoFar + gasSoFar) },
+    forecast: { power: forecast(powerSoFar), gas: forecast(gasSoFar), total: forecast(powerSoFar + gasSoFar) },
+    nowPerHour: Number.isFinite(watt) && nowPrice != null ? r2((watt / 1000) * nowPrice) : null,
+    saldering: now < SALDERING_TOT,
+  };
+}
+
 let costCache = null;
 app.get('/api/history/costs', wrap(async (req, res) => {
   const p1 = detectRoles().p1;
@@ -300,8 +386,22 @@ app.get('/api/history/costs', wrap(async (req, res) => {
   };
   const [gas, consumed, returned] = await Promise.all([load('meter_gas'), load('meter_power.consumed'), load('meter_power.returned')]);
   const data = { available: true, gas, consumed, returned };
+  if (zonneplan.connected) data.zonneplan = await zonneplanCosts(p1, dev, now).catch((err) => ({ error: err.message }));
   costCache = { at: Date.now(), data };
   res.json(data);
+}));
+
+// ---------- Zonneplan ----------
+app.get('/api/zonneplan', wrap(async (req, res) => {
+  if (zonneplan.connected && zonneplan.needsPriceRefresh()) await zonneplan.refreshPrices().catch(() => {});
+  res.json({ status: zonneplan.status(), prices: zonneplan.priceView() });
+}));
+app.post('/api/zonneplan/code', wrap(async (req, res) => res.json(await zonneplan.requestCode(req.body && req.body.email))));
+app.post('/api/zonneplan/verify', wrap(async (req, res) => { const st = await zonneplan.verifyCode(req.body && req.body.code); costCache = null; res.json(st); }));
+app.post('/api/zonneplan/logout', wrap(async (req, res) => { await zonneplan.logout(); costCache = null; res.json({ ok: true }); }));
+app.get('/api/zonneplan/debug', wrap(async (req, res) => {
+  const c = zonneplan.costs.data;
+  res.json({ status: zonneplan.status(), prices: { power: (zonneplan.prices.power || []).length, quarter: (zonneplan.prices.quarter || []).length, gas: (zonneplan.prices.gas || []).length, until: zonneplan.priceView().pricesUntil }, costs: c ? { power: c.power, gas: c.gas, powerLastDay: c.powerDays && c.powerDays.lastDay, gasLastDay: c.gasDays && c.gasDays.lastDay, powerMeta: c.powerDays && c.powerDays.metaKeys } : null, costError: zonneplan.costs.error });
 }));
 
 // ---------- Muziek (Sonos via Homey) ----------

@@ -110,3 +110,13 @@ npm install
 npm run dev     # draait met nep-gegevens op http://localhost:8080
 ```
 Met `HOMEY_ADDRESS` en `HOMEY_TOKEN` als omgevingsvariabelen en `npm start` praat hij met de echte Homey.
+
+
+## Zonneplan (v3.7)
+
+Energie → Energiekosten → **Zonneplan koppelen**: vul het e-mailadres van je Zonneplan-account in en daarna de code die Zonneplan mailt. De login (token) staat alleen in `/data/zonneplan.json` op de NAS.
+
+- Gebruikt dezelfde app-API als de Zonneplan-app en de Home Assistant-integratie (bibliotheek pyzonneplan). Geen officiële openbare API: als Zonneplan iets wijzigt kan het tijdelijk stoppen; het dashboard valt dan terug op de zelf ingevulde prijzen.
+- Prijzen: elk uur, rond 13–17 uur vaker (prijzen voor morgen). Een prijs telt alleen als er een prijspunt is dat *nu* bevat en de gegevens niet ouder zijn dan 75 minuten (`reliable` in `/api/zonneplan`). Alleen daarop sturen.
+- Kosten: afgerekende dagen rechtstreeks van Zonneplan (lopen ~1 dag achter), daarna live uit de P1-meter × Zonneplan-uurprijs. Uren met een onmogelijke meterwaarde worden overgeslagen.
+- Controle: `/api/zonneplan/debug` toont status, aantal verzoeken in 24 uur en wat er binnenkomt.

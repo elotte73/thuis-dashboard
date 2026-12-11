@@ -132,7 +132,8 @@ class MockHomey extends EventEmitter {
     const now = Date.now(); const step = resolution === 'today' ? 3600000 : 6 * 3600000; const span = resolution === 'today' ? (now % 86400000) + 3600000 : 31 * 86400000;
     const out = []; let v = 13518.026 - (resolution === 'today' ? 1.9 : 37);
     for (let t = now - span; t <= now; t += step) { const h = new Date(t).getUTCHours(); v += (h >= 5 && h <= 8) || (h >= 16 && h <= 20) ? 0.5 * step / 3600000 : 0.05 * step / 3600000; out.push({ t, v }); }
-    const shift = 13518.026 - out[out.length - 1].v; // laatste punt = huidige meterstand
+    const curV = Number((((this.devices || {})[id] || {}).caps || {})[cap]);
+    const shift = (Number.isFinite(curV) ? curV : 13518.026) - out[out.length - 1].v; // laatste punt = huidige meterstand
     return out.map((x) => ({ t: x.t, v: x.v + shift }));
   }
 
