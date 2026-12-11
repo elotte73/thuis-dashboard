@@ -201,9 +201,17 @@ class Zonneplan {
   static parsePrices(resp) {
     const data = (resp && resp.data) || resp || {};
     const list = (((data.chart || {}).series || {}).prices) || [];
-    return list.map((p) => ({
-      start: Date.parse(p.start_date),
-      end: Date.parse(p.end_date),
+    // Dagprijzen (gas) kunnen als losse datum komen ("2026-12-11"): dan geldt de prijs die hele dag (Nederlandse tijd)
+    const dateOnly = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    const nlMidnight = (d) => { const t = Date.parse(`${d}T00:00:00Z`); const off = new Date(t).toLocaleString('en-US', { timeZone: 'Europe/Amsterdam', hour: 'numeric', hourCycle: 'h23' }); return t - Number(off) * 3600000; };
+    return list.map((p) => {
+      let start = dateOnly(p.start_date) ? nlMidnight(p.start_date) : Date.parse(p.start_date);
+      let end = p.end_date ? (dateOnly(p.end_date) ? nlMidnight(p.end_date) : Date.parse(p.end_date)) : NaN;
+      if (!Number.isFinite(end) || end <= start) end = start + 86400000;
+      return { p, start, end };
+    }).map(({ p, start, end }) => ({
+      start,
+      end,
       incl: euro(p.price_tax_included),
       excl: euro(p.price_tax_excluded),
       group: p.tariff_group ? String(p.tariff_group).toLowerCase() : null,
@@ -215,7 +223,10 @@ class Zonneplan {
   async fetchChart(chart) {
     const conn = chart.startsWith('gas') ? this.state.gasConnection : this.state.electricityConnection;
     try {
-      if (conn) return Zonneplan.parsePrices(await this.request(`api/connections/${conn}/consumer-prices/charts/${chart}`));
+      if (conn) {
+        const list = Zonneplan.parsePrices(await this.request(`api/connections/${conn}/consumer-prices/charts/${chart}`));
+        if (list.length) return list; // leeg? dan de algemene prijzen proberen
+      }
     } catch (err) {
       if (err.kind === 'auth' || err.kind === 'rate') throw err;
     }

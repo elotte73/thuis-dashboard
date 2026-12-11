@@ -412,6 +412,20 @@ app.get('/api/zonneplan', wrap(async (req, res) => {
 app.post('/api/zonneplan/code', wrap(async (req, res) => res.json(await zonneplan.requestCode(req.body && req.body.email))));
 app.post('/api/zonneplan/verify', wrap(async (req, res) => { const st = await zonneplan.verifyCode(req.body && req.body.code); costCache = null; res.json(st); }));
 app.post('/api/zonneplan/logout', wrap(async (req, res) => { await zonneplan.logout(); costCache = null; res.json({ ok: true }); }));
+// Ruwe controle van één prijsgrafiek (alleen prijzen, geen inloggegevens)
+app.get('/api/zonneplan/probe', wrap(async (req, res) => {
+  const chart = String(req.query.chart || 'gas-daily').replace(/[^a-z-]/g, '');
+  const out = {};
+  const conns = { gas: zonneplan.state.gasConnection, electricity: zonneplan.state.electricityConnection, algemeen: null };
+  for (const [name, conn] of Object.entries(conns)) {
+    try {
+      const r = await zonneplan.request(conn ? `api/connections/${conn}/consumer-prices/charts/${chart}` : `api/consumer-prices/charts/${chart}`);
+      const parsed = Zonneplan.parsePrices(r);
+      out[name] = { points: parsed.length, first: parsed[0] || null, last: parsed[parsed.length - 1] || null, shape: JSON.stringify(r).slice(0, 600) };
+    } catch (err) { out[name] = { error: err.message }; }
+  }
+  res.json(out);
+}));
 app.get('/api/zonneplan/debug', wrap(async (req, res) => {
   const c = zonneplan.costs.data;
   res.json({ status: zonneplan.status(), prices: { power: (zonneplan.prices.power || []).length, quarter: (zonneplan.prices.quarter || []).length, gas: (zonneplan.prices.gas || []).length, until: zonneplan.priceView().pricesUntil }, costs: c ? { power: c.power, gas: c.gas, powerLastDay: c.powerDays && c.powerDays.lastDay, gasLastDay: c.gasDays && c.gasDays.lastDay, powerMeta: c.powerDays && c.powerDays.metaKeys } : null, costError: zonneplan.costs.error });
