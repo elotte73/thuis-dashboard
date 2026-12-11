@@ -297,13 +297,18 @@ async function zonneplanCosts(p1, dev, now) {
   if (zonneplan.needsPriceRefresh(now)) await zonneplan.refreshPrices().catch(() => {});
   const pv = zonneplan.priceView(now);
   const zc = await zonneplan.refreshCosts(now).catch((err) => ({ error: err.message }));
+  // Twee aparte reeksen: vandaag (fijne punten) en eerdere dagen (grove punten). Niet mengen:
+  // de grove punten zijn gemiddelden en sluiten niet netjes aan op de fijne, wat nep-sprongen gaf.
   const series = async (capId) => {
-    if (!(capId in dev.caps)) return [];
+    if (!(capId in dev.caps)) return { long: [], today: [] };
     const [a, b] = await Promise.all([homey.meterSeries(p1, capId, 'last31Days').catch(() => []), homey.meterSeries(p1, capId, 'today').catch(() => [])]);
     const cur = Number(dev.caps[capId]);
-    return [...a, ...b, ...(Number.isFinite(cur) ? [{ t: now, v: cur }] : [])].sort((x, y) => x.t - y.t).filter((x, i, arr) => i === 0 || x.v >= arr[i - 1].v - 0.001);
+    const live = Number.isFinite(cur) ? [{ t: now, v: cur }] : [];
+    const clean = (arr) => arr.sort((x, y) => x.t - y.t).filter((x, i, l) => i === 0 || x.v >= l[i - 1].v - 0.001);
+    return { long: clean([...a, ...live]), today: clean([...b, ...live]) };
   };
   const [sIn, sOut, sGas] = await Promise.all([series('meter_power.consumed'), series('meter_power.returned'), series('meter_gas')]);
+  const todayStart = localMs(localDate(now));
   // Terugleververgoeding volgens het contract: marktprijs + inkoopvergoeding (+ energiebelasting zolang er gesaldeerd wordt)
   // + zonnebonus (percentage van marktprijs + inkoopvergoeding, alleen als dat positief is).
   // De marktprijs halen we uit de Zonneplan-prijs inclusief belasting min de energiebelasting, gedeeld door 1,21 (btw).
@@ -322,7 +327,7 @@ async function zonneplanCosts(p1, dev, now) {
     let cost = 0; let vol = 0; let missing = 0;
     for (let t = t1; t < t2; t += 3600000) {
       const e = Math.min(t2, t + 3600000);
-      const u = usage(s, t, e);
+      const u = usage(t >= todayStart && s.today.length > 1 ? s.today : s.long, t, e);
       if (u == null) continue;
       if (u > MAX_PER_HOUR[kind]) { rejected.hours += 1; continue; }
       vol += u;
@@ -336,7 +341,6 @@ async function zonneplanCosts(p1, dev, now) {
     return { cost, vol, missing };
   };
   const today = localDate(now);
-  const todayStart = localMs(today);
   const [yy, mm, dd] = today.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
   const monthStart = localMs(`${today.slice(0, 8)}01`);
@@ -379,6 +383,8 @@ async function zonneplanCosts(p1, dev, now) {
     forecast: { power: forecast(powerSoFar), gas: forecast(gasSoFar), total: forecast(powerSoFar + gasSoFar) },
     nowPerHour: Number.isFinite(watt) && nowPrice != null ? r2((watt / 1000) * nowPrice) : null,
     saldering: now < SALDERING_TOT,
+    avgPrice: { power: avgIn, gas: avgGas, returned: avgOut },
+    gasPriceToday: pv.gas ? pv.gas.incl : null,
   };
 }
 
