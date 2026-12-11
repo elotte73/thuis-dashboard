@@ -340,6 +340,8 @@
 
       ${priceCard()}
 
+      ${logCard()}
+
       <section class="card s4">
         <div class="card-head"><h2>Zonnepanelen</h2><span>${r.solar ? esc(dev(r.solar).name) : ''}</span></div>
         <div class="kvlist">
@@ -382,6 +384,7 @@
     try { S.history = await api('GET', '/api/history/today'); schedule(); } catch (e) { /* stil */ }
     try { S.gas = await api('GET', '/api/history/gas'); schedule(); } catch (e) { /* stil */ }
     try { S.zp = await api('GET', '/api/zonneplan'); schedule(); } catch (e) { /* stil */ }
+    try { S.log = await api('GET', '/api/log/status'); schedule(); } catch (e) { /* stil */ }
     try { S.costs = await api('GET', '/api/history/costs'); schedule(); } catch (e) { /* stil */ }
   }
 
@@ -505,6 +508,18 @@
         </div>
         <div class="pchart">${bars}</div>
         <div class="legend"><span><i class="g-low"></i>Goedkoop</span><span><i class="g-normal"></i>Normaal</span><span><i class="g-high"></i>Duur</span><span class="muted">Prijzen inclusief belastingen</span></div>
+      </section>`;
+  }
+
+  // Status van de datalogger (voor de energie-analyse)
+  function logCard() {
+    const l = S.log;
+    if (!l) return '';
+    const ago = l.lastRow ? Math.round((Date.now() - l.lastRow) / 60000) : null;
+    const ok = ago != null && ago <= 3;
+    return `<section class="card s12 logcard">
+        <span class="zp-src"><i class="zp-dot ${ok ? 'ok' : 'bad'}"></i><b>Data verzamelen</b></span>
+        <span class="muted">Sinds ${esc(dshort(l.since))} · ${l.days} ${l.days === 1 ? 'dag' : 'dagen'} · ${nl(l.mb, 1)} MB · laatste meting ${ago == null ? 'nog geen' : ago === 0 ? 'net' : `${ago} min geleden`}${l.backfill ? ` · Homey-geschiedenis veiliggesteld (${l.backfill.logs} reeksen)` : ' · Homey-geschiedenis wordt veiliggesteld'}</span>
       </section>`;
   }
 

@@ -12,6 +12,7 @@ const { SpotifyClient } = require('./spotify');
 const { FamilyStore, today: familyToday, addDays } = require('./family');
 const { Calendars } = require('./calendars');
 const { Zonneplan } = require('./zonneplan');
+const { DataLog } = require('./datalog');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOMEY_ADDRESS = (process.env.HOMEY_ADDRESS || '').replace(/\/$/, '');
@@ -123,6 +124,9 @@ const zonneplan = new Zonneplan({ dataDir: DATA_DIR }); // testen kan met ZONNEP
 // Prijzen bijhouden: de koppeling bepaalt zelf of er iets opgehaald moet worden (zuinig met verzoeken)
 setInterval(() => { if (zonneplan.needsPriceRefresh()) zonneplan.refreshPrices().catch(() => {}); }, 5 * 60000);
 setTimeout(() => { if (zonneplan.connected) zonneplan.refreshPrices().catch(() => {}); }, 3000);
+// Datalogger: elke minuut alles vastleggen voor latere analyse (zie server/datalog.js)
+const datalog = new DataLog({ dataDir: DATA_DIR, homey, zonneplan });
+if (process.env.DATALOG !== '0') datalog.start();
 
 
 function detectRoles() {
@@ -408,6 +412,21 @@ app.get('/api/history/costs', wrap(async (req, res) => {
   costCache = { at: Date.now(), data };
   res.json(data);
 }));
+
+// ---------- Datalogger ----------
+app.get('/api/log/status', (req, res) => res.json(datalog.status()));
+app.get('/api/log/files', (req, res) => {
+  const fsm = require('fs');
+  const dir = path.join(DATA_DIR, 'log');
+  let files = [];
+  try { files = fsm.readdirSync(dir).map((f) => ({ name: f, bytes: fsm.statSync(path.join(dir, f)).size })).sort((a, b) => a.name.localeCompare(b.name)); } catch { /* leeg */ }
+  res.json(files);
+});
+app.get('/api/log/download/:name', (req, res) => {
+  const f = datalog.file(req.params.name);
+  if (!f) return res.status(404).json({ error: 'Niet gevonden' });
+  res.download(f);
+});
 
 // ---------- Zonneplan ----------
 app.get('/api/zonneplan', wrap(async (req, res) => {
