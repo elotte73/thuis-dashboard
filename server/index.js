@@ -480,6 +480,53 @@ function withRefs(data) {
   };
 }
 
+// ---------- Stookgedrag: hoeveel gas wordt er 's nachts gestookt? ----------
+// Bij constant stoken gaat een flink deel van het gas 's nachts (00-05 uur) op; met een schema is dat bijna nul.
+let heatCache = null;
+app.get('/api/history/heating', wrap(async (req, res) => {
+  const now = Date.now();
+  if (!heatCache || now - heatCache.at > 15 * 60000) {
+    const p1 = detectRoles().p1;
+    const dev = p1 && homey.devices[p1];
+    let days = []; let profile = null;
+    if (dev && 'meter_gas' in dev.caps) {
+      const raw = await homey.meterSeries(p1, 'meter_gas', 'last7Days').catch(() => []);
+      const cur = Number(dev.caps.meter_gas);
+      const s = [...raw, ...(Number.isFinite(cur) ? [{ t: now, v: cur }] : [])].sort((a, b) => a.t - b.t).filter((x, i, l) => i === 0 || x.v >= l[i - 1].v - 0.001);
+      const hourSum = Array(24).fill(0); const hourCnt = Array(24).fill(0);
+      const today = localDate(now);
+      for (let i = 7; i >= 0; i--) {
+        const d = localDate(localMs(today, 12) - i * 86400000);
+        let tot = 0; let night = 0; let morning = 0; let n = 0;
+        for (let h = 0; h < 24; h++) {
+          const st = localMs(d, h); const en = st + 3600000;
+          if (en > now) break;
+          const u = usage(s, st, en);
+          if (u == null || u > 10) continue;
+          tot += u; n++;
+          if (h < 5) night += u; else if (h < 9) morning += u;
+          if (i > 0) { hourSum[h] += u; hourCnt[h]++; }
+        }
+        if (n >= 6) days.push({ date: d, total: Math.round(tot * 10) / 10, nightPct: tot > 0.3 ? Math.round((night / tot) * 100) : null, morningPct: tot > 0.3 ? Math.round((morning / tot) * 100) : null, hours: n });
+      }
+      if (hourCnt.some((c) => c > 0)) profile = hourSum.map((v, h) => (hourCnt[h] ? Math.round((v / hourCnt[h]) * 100) / 100 : null));
+    }
+    heatCache = { at: now, days, profile };
+  }
+  const months = Object.entries(settings.heatingHistory || {}).sort(([a], [b]) => a.localeCompare(b)).map(([ym, v]) => ({ ym, total: v.t, nightPct: v.t > 5 ? Math.round((v.n / v.t) * 100) : null, morningPct: v.t > 5 ? Math.round((v.m / v.t) * 100) : null }));
+  // lopende maand: uit de dagen van Homey (alleen de dagen die we hebben)
+  const ym = localDate(now).slice(0, 7);
+  const cm = heatCache.days.filter((d) => d.date.startsWith(ym));
+  if (cm.length && !months.find((m) => m.ym === ym)) {
+    const tot = cm.reduce((a, d) => a + d.total, 0);
+    const night = cm.reduce((a, d) => a + (d.nightPct || 0) * d.total / 100, 0);
+    months.push({ ym, total: Math.round(tot * 10) / 10, nightPct: tot > 1 ? Math.round((night / tot) * 100) : null, partial: true, fromDays: cm.length });
+  }
+  const recent = heatCache.days.filter((d) => d.date !== localDate(now) && d.nightPct != null).slice(-3);
+  const avgNight = recent.length ? Math.round(recent.reduce((a, d) => a + d.nightPct, 0) / recent.length) : null;
+  res.json({ months, days: heatCache.days, profile: heatCache.profile, status: avgNight == null ? null : { nightPct: avgNight, mode: avgNight <= 5 ? 'schema' : avgNight <= 15 ? 'gemengd' : 'constant' } });
+}));
+
 // ---------- Datalogger ----------
 app.get('/api/log/status', (req, res) => res.json(datalog.status()));
 app.get('/api/log/files', (req, res) => {
@@ -724,6 +771,17 @@ function saveSettings(req, res) {
     const types = ['flat', 'tussenwoning', 'hoekwoning', '2-onder-1-kap', 'vrijstaand'];
     const h = req.body.house;
     next.house = { type: types.includes(h.type) ? h.type : 'vrijstaand', persons: Math.min(8, Math.max(1, Math.round(Number(h.persons) || 3))) };
+  }
+  // Stookgedrag per maand (totaal, nacht 00-05, ochtend 05-09), bijvoorbeeld uit een HomeWizard-export
+  if (req.body && req.body.heatingHistory && typeof req.body.heatingHistory === 'object') {
+    const hh = { ...(next.heatingHistory || {}) };
+    for (const [ym, v] of Object.entries(req.body.heatingHistory)) {
+      if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(ym)) continue;
+      if (v === null) { delete hh[ym]; continue; }
+      const num = (x) => { const n = Number(x); if (!Number.isFinite(n) || n < 0 || n > 5000) throw new Error('Ongeldige waarde'); return Math.round(n * 10) / 10; };
+      hh[ym] = { t: num(v.t), n: num(v.n), m: num(v.m) };
+    }
+    next.heatingHistory = hh;
   }
   if (req.body && req.body.history && typeof req.body.history === 'object') {
     const hist = { ...(next.history || {}) };

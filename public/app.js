@@ -342,6 +342,8 @@
 
       ${compareCard()}
 
+      ${heatingCard()}
+
       ${logCard()}
 
       <section class="card s4">
@@ -388,6 +390,7 @@
     try { S.zp = await api('GET', '/api/zonneplan'); schedule(); } catch (e) { /* stil */ }
     try { S.log = await api('GET', '/api/log/status'); schedule(); } catch (e) { /* stil */ }
     try { S.cmp = await api('GET', '/api/history/compare'); schedule(); } catch (e) { /* stil */ }
+    try { S.heat = await api('GET', '/api/history/heating'); schedule(); } catch (e) { /* stil */ }
     try { S.costs = await api('GET', '/api/history/costs'); schedule(); } catch (e) { /* stil */ }
   }
 
@@ -596,6 +599,37 @@
         </div>
         <small class="muted">Lege vakjes laten de gemeten waarde staan (lichtgrijs). Getallen met een komma mogen.</small>
         <div class="gz-foot" style="justify-content:flex-end"><button type="button" class="btn" data-cmp="cancel">Annuleren</button><button type="button" class="btn primary" data-cmp="save">Opslaan</button></div>
+      </section>`;
+  }
+
+  // ----- Stookgedrag: aandeel gas dat 's nachts wordt gestookt -----
+  function heatingCard() {
+    const h = S.heat;
+    if (!h || (!h.months.length && !h.days.length)) return '';
+    const cls = (p) => (p == null ? 'hn-x' : p <= 5 ? 'hn-ok' : p <= 15 ? 'hn-mid' : 'hn-bad');
+    const months = h.months.filter((m) => m.total > 0).slice(-24);
+    const max = Math.max(1, ...months.map((m) => m.total));
+    const mlabel = (ym) => { const [y, m] = ym.split('-'); return `${MONTHS[Number(m) - 1]}${m === '01' ? ` '${y.slice(2)}` : ''}`; };
+    const bars = months.map((m) => `<div class="hcol" title="${esc(mlabel(m.ym))} ${m.ym.slice(0, 4)}: ${nl(m.total, 0)} m³ · ${m.nightPct == null ? '–' : m.nightPct + '%'} 's nachts${m.partial ? ` (lopende maand, ${m.fromDays} dagen)` : ''}">
+        <div class="hbar ${m.total < 40 && !m.partial ? 'hn-x' : cls(m.nightPct)} ${m.partial ? 'part' : ''}" style="height:${(m.total / max) * 100}%"><span>${m.nightPct == null || (m.total < 40 && !m.partial) ? '' : m.nightPct + '%'}</span></div>
+        <span class="hm">${esc(mlabel(m.ym))}</span></div>`).join('');
+    const st = h.status;
+    const stTxt = !st ? 'Nog te weinig gegevens van de laatste dagen.'
+      : st.mode === 'schema' ? `Schema actief: de afgelopen dagen ging maar ${st.nightPct}% van het gas 's nachts op.`
+        : st.mode === 'gemengd' ? `Let op: de afgelopen dagen ging ${st.nightPct}% van het gas 's nachts op. Staat de nachttemperatuur hoger dan bedoeld?`
+          : `De verwarming stookt 's nachts flink door (${st.nightPct}% van het gas). Dat kostte vorige winter ruim 300 m³ extra.`;
+    const prof = h.profile || [];
+    const pmax = Math.max(0.05, ...prof.filter((v) => v != null));
+    const pbars = prof.map((v, i) => `<div class="pcol2 ${i < 5 ? 'nightzone' : ''}" title="${String(i).padStart(2, '0')}:00 · ${v == null ? '–' : nl(v, 2) + ' m³ per uur'}"><div style="height:${v ? (v / pmax) * 100 : 0}%"></div></div>`).join('');
+    const days = (h.days || []).map((d) => `<div class="hday ${cls(d.nightPct)}" title="${esc(d.date)}: ${nl(d.total, 1)} m³"><b>${d.nightPct == null ? '–' : d.nightPct + '%'}</b><span>${new Date(`${d.date}T12:00:00Z`).toLocaleDateString('nl-NL', { weekday: 'short', timeZone: 'UTC' })}</span></div>`).join('');
+    return `<section class="card s12">
+        <div class="card-head"><h2>Stookgedrag</h2><span class="zp-src"><i class="zp-dot ${st && st.mode === 'schema' ? 'ok' : 'bad'}"></i>${esc(stTxt)}</span></div>
+        <div class="hchart">${bars}</div>
+        <div class="legend"><span><i class="hn-ok"></i>Schema (≤5% 's nachts)</span><span><i class="hn-mid"></i>Gemengd</span><span><i class="hn-bad"></i>Constant stoken (&gt;15%)</span><span><i class="hn-x"></i>Zomer (vooral warm water)</span><span class="muted">Hoogte = gas per maand, percentage = deel tussen 00 en 05 uur</span></div>
+        ${prof.length ? `<div class="hsplit">
+          <div><span class="label">Gas per uur, gemiddeld laatste dagen</span><div class="pchart2">${pbars}</div><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>
+          <div><span class="label">Deel 's nachts per dag</span><div class="hdays">${days}</div></div>
+        </div>` : ''}
       </section>`;
   }
 
