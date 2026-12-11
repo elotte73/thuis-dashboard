@@ -451,13 +451,70 @@ app.get('/api/history/compare', wrap(async (req, res) => {
   compareCache = { at: now, data };
   res.json(withRefs(data));
 }));
+// Laden van de auto herkennen in de minuutgegevens van de datalogger:
+// netafname min wat de thuisbatterij uit het net laadt, minstens 30 minuten boven 4,5 kW (de auto laadt met ~7 kW op 1 fase).
+let evCache = null;
+function evFromLog(fromMs, toMs) {
+  const key = `${fromMs}-${Math.floor(toMs / 600000)}`;
+  if (evCache && evCache.key === key) return evCache.kwh;
+  const zlib = require('zlib'); const fsm = require('fs');
+  const dir = path.join(DATA_DIR, 'log');
+  const roles = detectRoles();
+  const rows = [];
+  for (let t = localMs(localDate(fromMs)); t <= toMs; t += 86400000) {
+    const day = localDate(t);
+    for (const f of [`${day}.jsonl`, `${day}.jsonl.gz`]) {
+      const p = path.join(dir, f);
+      if (!fsm.existsSync(p)) continue;
+      let txt = fsm.readFileSync(p);
+      if (f.endsWith('.gz')) txt = zlib.gunzipSync(txt);
+      for (const line of txt.toString().split('\n')) {
+        if (!line) continue;
+        try {
+          const r = JSON.parse(line);
+          if (r.t < fromMs || r.t > toMs) continue;
+          const grid = ((r.d || {})[roles.p1] || {}).measure_power;
+          const bat = ((r.d || {})[roles.battery] || {}).measure_power;
+          if (typeof grid === 'number') rows.push({ t: r.t, w: grid - Math.max(0, Number(bat) || 0) });
+        } catch { /* kapotte regel */ }
+      }
+    }
+  }
+  rows.sort((a, b) => a.t - b.t);
+  let kwh = 0; let run = [];
+  const flush = () => {
+    if (run.length >= 30) for (const x of run) kwh += Math.max(0, x.w - 400) / 60000;
+    run = [];
+  };
+  for (let i = 0; i < rows.length; i++) {
+    const x = rows[i];
+    if (run.length && x.t - run[run.length - 1].t > 3 * 60000) flush();
+    if (x.w > 4500) run.push(x); else flush();
+  }
+  flush();
+  kwh = Math.round(kwh * 10) / 10;
+  evCache = { key, kwh };
+  return kwh;
+}
+
 function withRefs(data) {
   const house = settings.house || { type: 'vrijstaand', persons: 3 };
   const refGas = REF_GAS[house.type] || REF_GAS.vrijstaand;
   const refPower = REF_POWER[Math.min(4, house.persons)] || 3600;
   // Ingevulde cijfers gaan voor op de (onvolledige) metingen; metingen vullen aan waar niets is ingevuld
   const merged = {};
-  for (const kind of ['gas', 'powerIn', 'powerOut']) {
+  // Auto (lopende maand): ingelezen deel + wat de datalogger daarna heeft gezien
+  const now = Date.now();
+  const yNow = String(data.thisYear); const mIdx = data.month - 1;
+  const monthStart = localMs(`${yNow}-${String(data.month).padStart(2, '0')}-01`);
+  const imported = (((settings.history || {}).powerEv || {})[yNow] || [])[mIdx];
+  const until = settings.historyUntil ? Date.parse(settings.historyUntil) : 0;
+  let liveEv = null;
+  try {
+    if (imported != null && until > monthStart) liveEv = Math.round((imported + evFromLog(until, now)) * 10) / 10;
+    else if (imported == null) liveEv = evFromLog(monthStart, now);
+  } catch { liveEv = null; }
+  for (const kind of ['gas', 'powerIn', 'powerOut', 'powerEv']) {
     merged[kind] = {};
     const given = (settings.history || {})[kind] || {};
     const years = new Set([...Object.keys(given), ...Object.keys(data.measured[kind] || {})]);
@@ -465,6 +522,10 @@ function withRefs(data) {
       const g = given[y] || []; const m = (data.measured[kind] || {})[y] || [];
       merged[kind][y] = Array.from({ length: 12 }, (_, i) => (g[i] != null ? { v: g[i], src: 'ingevuld' } : (m[i] != null ? { v: m[i], src: 'gemeten' } : null)));
     }
+  }
+  if (liveEv != null) {
+    merged.powerEv[yNow] = merged.powerEv[yNow] || Array(12).fill(null);
+    merged.powerEv[yNow][mIdx] = { v: liveEv, src: 'gemeten' };
   }
   return {
     ...data,
@@ -785,7 +846,7 @@ function saveSettings(req, res) {
   }
   if (req.body && req.body.history && typeof req.body.history === 'object') {
     const hist = { ...(next.history || {}) };
-    for (const kind of ['gas', 'powerIn', 'powerOut']) {
+    for (const kind of ['gas', 'powerIn', 'powerOut', 'powerEv']) {
       const years = req.body.history[kind];
       if (!years || typeof years !== 'object') continue;
       hist[kind] = { ...(hist[kind] || {}) };
@@ -803,6 +864,7 @@ function saveSettings(req, res) {
     }
     next.history = hist;
   }
+  if (req.body && typeof req.body.historyUntil === 'string' && !Number.isNaN(Date.parse(req.body.historyUntil))) next.historyUntil = req.body.historyUntil;
   settings = next;
   writeSettings(settings);
   broadcast({ type: 'settings', settings });

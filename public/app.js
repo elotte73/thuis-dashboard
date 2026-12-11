@@ -532,6 +532,11 @@
     const A = c.data[key][yA] || []; const B = c.data[key][yB] || [];
     const ref = c.ref[key] || [];
     const val = (x) => (x ? x.v : null);
+    // Stroom: splitsen in huis en auto (de referentie geldt voor het huis)
+    const isP = kind === 'power';
+    const EA = isP ? ((c.data.powerEv || {})[yA] || []) : []; const EB = isP ? ((c.data.powerEv || {})[yB] || []) : [];
+    const ev = (E, i) => (E[i] ? E[i].v : 0);
+    const house = (X, E, i) => (X[i] ? Math.max(0, X[i].v - ev(E, i)) : null);
     const max = Math.max(1, ...A.map(val).filter((v) => v != null), ...B.map(val).filter((v) => v != null), ...ref);
     // samenvatting over de maanden die in beide jaren bekend zijn
     const both = A.map((x, i) => (x && B[i] ? i : -1)).filter((i) => i >= 0);
@@ -542,20 +547,26 @@
     const part = (year, i) => (Number(year) === c.thisYear && i === curIdx ? 1 : null);
     const sum = (arr, idx, scaleFor) => idx.reduce((s, i) => s + (val(arr[i]) || 0) * (scaleFor && part(scaleFor, i) ? frac : 1), 0);
     // Is jaar A het lopende jaar, dan wordt B in de lopende maand naar rato meegeteld, en omgekeerd
-    const sumA = sum(A, both, yB); const sumB = sum(B, both, yA);
+    const H = (X, E) => X.map((x, i) => (x ? { v: house(X, E, i) } : null));
+    const cmpA = isP ? H(A, EA) : A; const cmpB = isP ? H(B, EB) : B;
+    const sumA = sum(cmpA, both, yB); const sumB = sum(cmpB, both, yA);
     const knownA = A.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
     const refKnown = knownA.reduce((s, i) => s + (ref[i] || 0) * (part(yA, i) ? frac : 1), 0);
+    const evA = isP ? both.reduce((s, i) => s + ev(EA, i) * (part(yB, i) ? frac : 1), 0) : 0;
+    const evB = isP ? both.reduce((s, i) => s + ev(EB, i) * (part(yA, i) ? frac : 1), 0) : 0;
     const pct = (a2, b2) => (b2 ? Math.round(((a2 - b2) / b2) * 100) : null);
     const pctTxt = (p) => (p == null ? '' : `<b class="${p > 0 ? 'up' : 'down'}">${p > 0 ? '+' : ''}${p}%</b>`);
     const fmt = (v) => (v == null ? '–' : `${nl(v, 0)} ${unit}`);
     const cols = MONTHS.map((m, i) => {
       const a2 = val(A[i]); const b2 = val(B[i]); const r = ref[i];
-      const tip = `${m}: ${yA} ${fmt(a2)} · ${yB} ${fmt(b2)} · gemiddeld ${fmt(r)}${A[i] && A[i].src === 'ingevuld' ? ' (ingevuld)' : ''}`;
+      const tip = isP
+        ? `${m} ${yA}: huis ${fmt(house(A, EA, i))} + auto ${fmt(ev(EA, i))} · ${yB}: huis ${fmt(house(B, EB, i))} + auto ${fmt(ev(EB, i))} · gemiddeld huishouden ${fmt(r)}`
+        : `${m}: ${yA} ${fmt(a2)} · ${yB} ${fmt(b2)} · gemiddeld ${fmt(r)}${A[i] && A[i].src === 'ingevuld' ? ' (ingevuld)' : ''}`;
       return `<div class="ccol" title="${esc(tip)}">
           <div class="cbars">
             ${r ? `<i class="cref" style="bottom:${(r / max) * 100}%"></i>` : ''}
-            <div class="cb b" style="height:${b2 ? (b2 / max) * 100 : 0}%"></div>
-            <div class="cb a ${A[i] && A[i].src === 'gemeten' ? 'meas' : ''}" style="height:${a2 ? (a2 / max) * 100 : 0}%">${a2 ? `<span>${nl(a2, 0)}</span>` : ''}</div>
+            <div class="cb b" style="height:${b2 ? (b2 / max) * 100 : 0}%">${isP && ev(EB, i) ? `<i class="cev" style="height:${(ev(EB, i) / b2) * 100}%"></i>` : ''}</div>
+            <div class="cb a ${A[i] && A[i].src === 'gemeten' ? 'meas' : ''}" style="height:${a2 ? (a2 / max) * 100 : 0}%">${isP && ev(EA, i) && a2 ? `<i class="cev" style="height:${Math.min(100, (ev(EA, i) / a2) * 100)}%"></i>` : ''}${a2 ? `<span>${nl(isP ? house(A, EA, i) : a2, 0)}</span>` : ''}</div>
           </div>
           <span class="cm">${m}</span>
         </div>`;
@@ -568,14 +579,14 @@
           ${yearOpts(yA, 'a')}<span class="muted">tegen</span>${yearOpts(yB, 'b')}
           <button type="button" class="linkbtn" data-cmp="edit">Gegevens invullen</button></span></div>
         <div class="cmp-sum">
-          <div><span class="label">${yA}${both.length ? ` · ${MONTHS[both[0]]}${both.length > 1 ? `–${MONTHS[both[both.length - 1]]}` : ''}${both.includes(curIdx) && (Number(yA) === c.thisYear || Number(yB) === c.thisYear) ? ' t/m vandaag' : ''}` : ''}</span><strong>${fmt(both.length ? sumA : null)}</strong><small>${both.length ? `${pctTxt(pct(sumA, sumB))} t.o.v. ${yB}` : ''}</small></div>
-          <div><span class="label">${yB}, zelfde periode</span><strong>${fmt(both.length ? sumB : null)}</strong></div>
-          <div><span class="label">Gemiddeld ${esc(typeNl[c.house.type] || '')}${kind === 'power' ? `, ${c.house.persons} pers.` : ''}</span><strong>${fmt(knownA.length ? refKnown : null)}</strong><small>${knownA.length ? `${pctTxt(pct(sum(A, knownA), refKnown))} t.o.v. gemiddeld` : ''} · jaar ${fmt(kind === 'gas' ? c.ref.gasYear : c.ref.powerYear)}</small></div>
+          <div><span class="label">${yA}${isP ? ' huis' : ''}${both.length ? ` · ${MONTHS[both[0]]}${both.length > 1 ? `–${MONTHS[both[both.length - 1]]}` : ''}${both.includes(curIdx) && (Number(yA) === c.thisYear || Number(yB) === c.thisYear) ? ' t/m vandaag' : ''}` : ''}</span><strong>${fmt(both.length ? sumA : null)}</strong><small>${both.length ? `${pctTxt(pct(sumA, sumB))} t.o.v. ${yB}` : ''}</small></div>
+          <div><span class="label">${yB}, zelfde periode${isP ? ' (huis)' : ''}</span><strong>${fmt(both.length ? sumB : null)}</strong>${isP ? `<small>Auto: ${yA} ${fmt(both.length ? evA : null)} (≈ ${nl(Math.round(evA / 0.18 / 100) * 100, 0)} km) · ${yB} ${fmt(both.length ? evB : null)}</small>` : ''}</div>
+          <div><span class="label">Gemiddeld ${esc(typeNl[c.house.type] || '')}${kind === 'power' ? `, ${c.house.persons} pers.` : ''}</span><strong>${fmt(knownA.length ? refKnown : null)}</strong><small>${knownA.length ? `${pctTxt(pct(sum(cmpA, knownA), refKnown))} ${isP ? 'huis ' : ''}t.o.v. gemiddeld` : ''} · jaar ${fmt(kind === 'gas' ? c.ref.gasYear : c.ref.powerYear)}</small></div>
         </div>
         ${both.length ? '' : `<div class="zp-warn">Voor ${yB} zijn nog geen cijfers. Vul ze in via "Gegevens invullen".</div>`}
         <div class="cchart">${cols}</div>
-        <div class="legend"><span><i style="background:var(--accent)"></i>${yA}</span><span><i style="background:var(--muted);opacity:.45"></i>${yB}</span><span><i class="lref"></i>Gemiddelde</span>${kind === 'power' ? '<span class="muted">Afname van het net (met laden van de auto)</span>' : ''}</div>
-        <small class="muted">Gemiddelden: ${esc(c.ref.source)}. ${kind === 'power' ? 'Het stroomgemiddelde is zonder elektrische auto en zonnepanelen; jouw afname ligt daardoor hoger.' : 'Een koudere maand mag meer verbruiken; weercorrectie volgt.'} Gemeten waarden komen van de P1-meter via Homey (sinds half november), de rest is ingevuld.</small>
+        <div class="legend"><span><i style="background:var(--accent)"></i>${yA}</span><span><i style="background:var(--muted);opacity:.45"></i>${yB}</span><span><i class="lref"></i>Gemiddelde</span>${isP ? '<span><i class="lev"></i>Auto (bovenste deel)</span><span class="muted">Getal = huis zonder auto</span>' : ''}</div>
+        <small class="muted">Gemiddelden: ${esc(c.ref.source)}. ${isP ? 'Stroom = afname van het net. Het laden van de auto is herkend aan langdurig meer dan 4,5 kW (de auto laadt met ~7 kW) en apart getoond; het gemiddelde geldt voor een huishouden zonder auto en wordt met het huis-deel vergeleken. Eigen zonnestroom die je direct verbruikt telt hier niet mee. Km-schatting bij 18 kWh/100 km.' : 'Een koudere maand mag meer verbruiken; weercorrectie volgt.'} Gemeten waarden komen van de P1-meter via Homey (sinds half november), de rest is ingevuld.</small>
       </section>`;
   }
 
