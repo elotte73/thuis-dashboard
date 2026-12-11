@@ -274,14 +274,20 @@ class Zonneplan {
     const quarter = this.pointAt(p.quarter, now);
     const gas = this.pointAt(p.gas, now);
     const cur = quarter || hour;
+    // Controle: de prijs inclusief belasting moet passen bij de energiebelasting uit het contract
+    const c = this.contract || {};
+    const problems = [];
+    if (cur && c.ebPower != null) { const m = cur.incl - c.ebPower; if (m < -0.65 || m > 1.25) problems.push(`stroomprijs ${cur.incl.toFixed(3)} past niet bij de energiebelasting`); }
+    if (gas && c.ebGas != null) { const m = gas.incl - c.ebGas; if (m < 0 || m > 2.5) problems.push(`gasprijs ${gas.incl.toFixed(3)} past niet bij de energiebelasting`); }
+    if (cur && (cur.incl < -2 || cur.incl > 3)) problems.push('stroomprijs buiten het mogelijke bereik');
     const next = this.pointAt(p.power, (hour ? hour.end : now) + 1);
     const lastEnd = (p.power || []).length ? p.power[p.power.length - 1].end : null;
     return {
       connected: this.connected,
       fetchedAt: p.fetchedAt || null,
       stale,
-      reliable: Boolean(cur) && !stale, // alleen hierop sturen
-      error: p.error,
+      reliable: Boolean(cur) && !stale && !problems.length, // alleen hierop sturen
+      error: problems.length ? `Prijs lijkt niet te kloppen: ${problems.join('; ')}` : p.error,
       now: cur ? { start: cur.start, end: cur.end, incl: cur.incl, excl: cur.excl, group: (hour && hour.group) || null, quarter: Boolean(quarter) } : null,
       hour: hour ? { incl: hour.incl, excl: hour.excl, group: hour.group, end: hour.end } : null,
       next: next ? { start: next.start, incl: next.incl, group: next.group } : null,

@@ -293,6 +293,7 @@ function monthStats(series, now) {
 // Kosten volgens Zonneplan: afgerekende dagen uit Zonneplan zelf, de rest live uit de P1-meter keer de Zonneplan-prijs
 const SALDERING_TOT = Date.parse('2027-01-01T00:00:00+01:00');
 async function zonneplanCosts(p1, dev, now) {
+  zonneplan.contract = { ebPower: settings.ebPower, ebGas: settings.ebGas };
   if (zonneplan.needsPriceRefresh(now)) await zonneplan.refreshPrices().catch(() => {});
   const pv = zonneplan.priceView(now);
   const zc = await zonneplan.refreshCosts(now).catch((err) => ({ error: err.message }));
@@ -303,6 +304,16 @@ async function zonneplanCosts(p1, dev, now) {
     return [...a, ...b, ...(Number.isFinite(cur) ? [{ t: now, v: cur }] : [])].sort((x, y) => x.t - y.t).filter((x, i, arr) => i === 0 || x.v >= arr[i - 1].v - 0.001);
   };
   const [sIn, sOut, sGas] = await Promise.all([series('meter_power.consumed'), series('meter_power.returned'), series('meter_gas')]);
+  // Terugleververgoeding volgens het contract: marktprijs + inkoopvergoeding (+ energiebelasting zolang er gesaldeerd wordt)
+  // + zonnebonus (percentage van marktprijs + inkoopvergoeding, alleen als dat positief is).
+  // De marktprijs halen we uit de Zonneplan-prijs inclusief belasting min de energiebelasting, gedeeld door 1,21 (btw).
+  const eb = settings.ebPower; const fee = settings.returnFee == null ? 0.02 : settings.returnFee; const bonus = (settings.sunBonusPct || 0) / 100;
+  const returnPrice = (pt, t) => {
+    if (eb == null) return t < SALDERING_TOT ? pt.incl : pt.excl; // geen contractgegevens: eenvoudige benadering
+    const market = (pt.incl - eb) / 1.21 - fee; // kale marktprijs (de levering bevat ook een inkoopvergoeding; benadering)
+    const base = market + fee;
+    return base + (t < SALDERING_TOT ? eb : 0) + (base > 0 ? base * bonus : 0);
+  };
   // Kosten over een periode: per uur verbruik keer de prijs van dat uur (of een gemiddelde als terugval)
   // Onmogelijke uurwaarden (meterfout, sprong in de gegevens) tellen niet mee: liever niets dan iets verkeerds
   const MAX_PER_HOUR = { in: 15, out: 15, gas: 10 };
@@ -316,7 +327,8 @@ async function zonneplanCosts(p1, dev, now) {
       if (u > MAX_PER_HOUR[kind]) { rejected.hours += 1; continue; }
       vol += u;
       const pt = zonneplan.priceFor(kind === 'gas' ? 'gas' : 'power', t);
-      let price = pt ? (kind === 'out' && t >= SALDERING_TOT ? pt.excl : pt.incl) : fallback;
+      let price = pt ? pt.incl : fallback;
+      if (kind === 'out' && pt) price = returnPrice(pt, t);
       if (price == null) { missing += u; continue; }
       if (kind === 'out') price = -price;
       cost += u * price;
@@ -393,6 +405,7 @@ app.get('/api/history/costs', wrap(async (req, res) => {
 
 // ---------- Zonneplan ----------
 app.get('/api/zonneplan', wrap(async (req, res) => {
+  zonneplan.contract = { ebPower: settings.ebPower, ebGas: settings.ebGas };
   if (zonneplan.connected && zonneplan.needsPriceRefresh()) await zonneplan.refreshPrices().catch(() => {});
   res.json({ status: zonneplan.status(), prices: zonneplan.priceView() });
 }));
@@ -588,10 +601,12 @@ app.put('/api/settings', (req, res) => {
   const next = { ...settings };
   if (req.body && ['light', 'dark', 'auto'].includes(req.body.theme)) next.theme = req.body.theme;
   if (req.body && req.body.layout && typeof req.body.layout === 'object') next.layout = req.body.layout;
-  for (const k of ['gasPrice', 'gasFixed', 'powerPrice', 'powerReturn', 'powerFixed']) {
+  // Prijzen en contractgegevens. Vaste kosten mogen negatief zijn (vermindering energiebelasting).
+  const NUM = { gasPrice: [0, 10], powerPrice: [0, 5], powerReturn: [0, 5], gasFixed: [-500, 500], powerFixed: [-500, 500], ebPower: [0, 1], ebGas: [0, 3], returnFee: [0, 1], sunBonusPct: [0, 100] };
+  for (const [k, [lo, hi]] of Object.entries(NUM)) {
     if (req.body && k in req.body) {
       const v = req.body[k] === '' || req.body[k] === null ? null : Number(String(req.body[k]).replace(',', '.'));
-      if (v !== null && (!Number.isFinite(v) || v < 0 || v > 1000)) return res.status(400).json({ error: 'Vul een geldig bedrag in' });
+      if (v !== null && (!Number.isFinite(v) || v < lo || v > hi)) return res.status(400).json({ error: 'Vul een geldig bedrag in' });
       next[k] = v;
     }
   }

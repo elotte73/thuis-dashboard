@@ -417,7 +417,7 @@
   }
 
   const eur = (v) => (v == null ? '–' : `€ ${v.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-  const numStr = (v) => (v == null || v === 0 ? '' : String(v).replace('.', ','));
+  const numStr = (v) => (v == null ? '' : String(v).replace('.', ','));
   // ----- Energiekosten: met Zonneplan-koppeling de echte prijzen, anders de zelf ingevulde -----
   function costCard() {
     const c = S.costs;
@@ -469,9 +469,9 @@
         <div class="cost-grid">
           ${block('c-power', 'Stroom', add(z.forecast.power, pFixed), add(z.month.power, pFixed * ((c.consumed && c.consumed.dayOfMonth) || 1) / ((c.consumed && c.consumed.daysInMonth) || 30)), [['Vandaag', `${eur(z.today.power)} · ${kwh(z.today.kwhIn)} af${z.today.kwhOut ? `, ${kwh(z.today.kwhOut)} terug` : ''}`], ['Afgerekend door Zonneplan', s.powerThrough ? `t/m ${dshort(s.powerThrough)}: ${eur(s.power)}` : 'nog niets'], ['Daarna live berekend', eur(z.live.power)]])}
           ${block('c-gas', 'Gas', add(z.forecast.gas, gFixed), add(z.month.gas, gFixed * ((c.gas && c.gas.dayOfMonth) || 1) / ((c.gas && c.gas.daysInMonth) || 30)), [['Vandaag', `${eur(z.today.gas)} · ${m3(z.today.m3, 1)}`], ['Afgerekend door Zonneplan', s.gasThrough ? `t/m ${dshort(s.gasThrough)}: ${eur(s.gas)}` : 'nog niets'], ['Daarna live berekend', eur(z.live.gas)]])}
-          ${block('c-total', 'Totaal', add(z.forecast.total, pFixed + gFixed), z.month.total, [['Nu', z.nowPerHour == null ? '–' : `${eur(Math.abs(z.nowPerHour))} per uur ${z.nowPerHour < 0 ? 'opbrengst' : ''}`], ['Vaste kosten', `${eur(pFixed + gFixed)} /mnd`]])}
+          ${block('c-total', 'Totaal', add(z.forecast.total, pFixed + gFixed), add(z.month.total, (pFixed + gFixed) * ((c.consumed && c.consumed.dayOfMonth) || 1) / ((c.consumed && c.consumed.daysInMonth) || 30)), [['Nu', z.nowPerHour == null ? '–' : `${eur(Math.abs(z.nowPerHour))} per uur ${z.nowPerHour < 0 ? 'opbrengst' : ''}`], ['Vaste kosten', `${eur(pFixed + gFixed)} /mnd (stroom ${eur(pFixed)}, gas ${eur(gFixed)})`]])}
         </div>
-        <small class="muted">Afgerekende dagen komen rechtstreeks van Zonneplan (die cijfers lopen meestal een dag achter). De dagen daarna rekent het dashboard uit met je P1-meter en de Zonneplan-prijs per uur${z.saldering ? '; teruglevering tegen dezelfde prijs (salderen, tot 1 januari 2027)' : '; teruglevering tegen de marktprijs'}. Verwachting = tot nu + hetzelfde dagtempo voor de rest van de maand.${z.live.unpricedKwh ? ` ${nl(z.live.unpricedKwh, 1)} kWh kon niet geprijsd worden.` : ''}${z.live.rejectedHours ? ` ${z.live.rejectedHours} uur met een onmogelijke meterwaarde is overgeslagen.` : ''}</small>
+        <small class="muted">Afgerekende dagen komen rechtstreeks van Zonneplan (die cijfers lopen meestal een dag achter). De dagen daarna rekent het dashboard uit met je P1-meter en de Zonneplan-prijs per uur${(S.settings || {}).ebPower != null ? `; teruglevering volgens je contract: marktprijs + inkoopvergoeding${z.saldering ? ' + energiebelasting (salderen, tot 1 januari 2027)' : ''} + zonnebonus` : (z.saldering ? '; teruglevering tegen dezelfde prijs (salderen, tot 1 januari 2027)' : '; teruglevering tegen de marktprijs')}. Verwachting = tot nu + hetzelfde dagtempo voor de rest van de maand.${z.live.unpricedKwh ? ` ${nl(z.live.unpricedKwh, 1)} kWh kon niet geprijsd worden.` : ''}${z.live.rejectedHours ? ` ${z.live.rejectedHours} uur met een onmogelijke meterwaarde is overgeslagen.` : ''}</small>
       </section>`;
   }
 
@@ -521,6 +521,7 @@
         <div class="cost-form">
           <div><b>Stroom</b>${f('pw-price', 'Prijs per kWh (alles erin)', st.powerPrice, '0,25', '/kWh')}${f('pw-return', 'Terugleververgoeding per kWh', st.powerReturn, '0,25', '/kWh')}${f('pw-fixed', 'Vaste kosten per maand', st.powerFixed, '0', '/mnd')}</div>
           <div><b>Gas</b>${f('gas-price', 'Prijs per m³ (alles erin)', st.gasPrice, '1,25', '/m³')}${f('gas-fixed', 'Vaste kosten per maand', st.gasFixed, '0', '/mnd')}</div>
+          <div><b>Contract (uit je welkomstbrief)</b>${f('eb-power', 'Energiebelasting stroom', st.ebPower, '0,11085', '/kWh')}${f('eb-gas', 'Energiebelasting gas', st.ebGas, '0,72680', '/m³')}${f('ret-fee', 'Inkoopvergoeding teruglevering', st.returnFee, '0,02', '/kWh')}<label>Zonnebonus<span><input id="sun-bonus" class="field" inputmode="decimal" value="${numStr(st.sunBonusPct)}" placeholder="10"> %</span></label></div>
         </div>
         <small class="muted">Gemiddelde prijzen inclusief energiebelasting en btw staan in je Zonneplan-app. Tot 1 januari 2027 wordt teruglevering nog gesaldeerd: vul dan bij teruglevering dezelfde prijs in als bij stroom. Daarna krijg je bij een dynamisch contract de marktprijs voor teruglevering.</small>
         <div class="gz-foot" style="justify-content:flex-end">${needSetup ? '' : '<button type="button" class="btn" data-cost="cancel">Annuleren</button>'}<button type="button" class="btn primary" data-cost="save">Opslaan</button></div>
@@ -1190,7 +1191,7 @@
       const v = (id) => ($(`#${id}`) ? $(`#${id}`).value.trim() : '');
       if (!zpConnected() && (!v('pw-price') || !v('gas-price'))) { if (window.tdToast) window.tdToast('Vul in elk geval de stroom- en gasprijs in'); return; }
       try {
-        S.settings = await api('PUT', '/api/settings', { powerPrice: v('pw-price'), powerReturn: v('pw-return'), powerFixed: v('pw-fixed'), gasPrice: v('gas-price'), gasFixed: v('gas-fixed') });
+        S.settings = await api('PUT', '/api/settings', { powerPrice: v('pw-price'), powerReturn: v('pw-return'), powerFixed: v('pw-fixed'), gasPrice: v('gas-price'), gasFixed: v('gas-fixed'), ebPower: v('eb-power'), ebGas: v('eb-gas'), returnFee: v('ret-fee'), sunBonusPct: v('sun-bonus') });
         ui.costEdit = false; schedule();
         if (window.tdToast) window.tdToast('Prijzen opgeslagen');
       } catch (err) { if (window.tdToast) window.tdToast(err.message); }
