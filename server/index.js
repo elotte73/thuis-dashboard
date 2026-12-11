@@ -696,4 +696,17 @@ server.listen(PORT, () => {
   setTimeout(() => sonos.start(), MOCK ? 500 : 4000);
 });
 
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
+// Netjes en snel stoppen: open browserverbindingen (WebSocket, keep-alive) zelf sluiten,
+// anders blijft "stoppen" in Container Manager hangen. Na 3 seconden hoe dan ook stoppen.
+let stopping = false;
+function shutdown(sig) {
+  if (stopping) return;
+  stopping = true;
+  console.log(`[server] ${sig} ontvangen, stoppen...`);
+  setTimeout(() => process.exit(0), 3000).unref();
+  try { for (const c of wss.clients) c.terminate(); wss.close(); } catch { /* al dicht */ }
+  try { if (server.closeAllConnections) server.closeAllConnections(); } catch { /* oudere Node */ }
+  server.close(() => process.exit(0));
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

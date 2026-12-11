@@ -6,6 +6,9 @@ services:
     pull_policy: always
     container_name: thuis-dashboard
     restart: unless-stopped
+    # Kleine init-proces dat stopsignalen goed doorgeeft; zo reageert de container altijd op 'stoppen'.
+    init: true
+    stop_grace_period: 10s
     ports:
       - "8090:8080"
     environment:
