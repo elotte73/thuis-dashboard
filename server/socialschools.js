@@ -153,18 +153,28 @@ class SocialSchools {
       if (code) { await this.exchange(code, verifier); return; }
     }
     const html = await first.res.text();
-    const form = /<form[^>]*action="([^"]*Login[^"]*)"[\s\S]*?<\/form>/i.exec(html);
-    if (!form) throw new SsError('Inlogpagina van Social Schools niet herkend', 'login');
-    const field = (name) => { const m = new RegExp(`name="${name}"[^>]*value="([^"]*)"`, 'i').exec(form[0]) || new RegExp(`value="([^"]*)"[^>]*name="${name}"`, 'i').exec(form[0]); return m ? htmlDecode(m[1]) : ''; };
-    const action = new URL(htmlDecode(form[1]), first.url).toString();
+    const forms = [...html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)];
+    const form = forms.find((f) => /name="Password"/i.test(f[2]));
+    if (!form || !/name="Password"/i.test(form[2])) throw new SsError('Inlogpagina van Social Schools niet herkend', 'login');
+    const attr = (tag, name) => { const m = new RegExp(`\\b${name}="([^"]*)"`, 'i').exec(tag); return m ? htmlDecode(m[1]) : null; };
+    const field = (name) => {
+      const tag = (form[2].match(/<input\b[^>]*>/gi) || []).find((t) => attr(t, 'name') === name);
+      return tag ? (attr(tag, 'value') || '') : '';
+    };
+    // Een leeg of ontbrekend action-attribuut betekent: posten naar dezelfde pagina (inclusief ?ReturnUrl=...)
+    const actAttr = attr(`<form ${form[1]}>`, 'action');
+    const action = actAttr ? new URL(actAttr, first.url).toString() : first.url;
+    const returnUrl = field('ReturnUrl') || new URL(first.url).searchParams.get('ReturnUrl') || '';
     const body = new URLSearchParams({
-      ReturnUrl: field('ReturnUrl'), Username: this.state.username, Password: this.state.password,
+      ReturnUrl: returnUrl, Username: this.state.username, Password: this.state.password,
       button: 'login', __RequestVerificationToken: field('__RequestVerificationToken'),
     });
     const r = await this.follow(action, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: LOGIN, Referer: first.url }, body: body.toString() });
     if (!r.callback) {
-      const txt = r.res ? (await r.res.text()).replace(/<[^>]+>/g, ' ') : '';
-      if (/invalid|ongeldig|onjuist|incorrect|wrong/i.test(txt)) throw new SsError('E-mailadres of wachtwoord klopt niet', 'auth');
+      const page = r.res ? await r.res.text() : '';
+      const txt = page.replace(/<[^>]+>/g, ' ');
+      // Weer het inlogformulier of een foutmelding = gegevens kloppen niet
+      if (/invalid|ongeldig|onjuist|incorrect|wrong|klopt niet/i.test(txt) || (r.res && r.res.status === 200 && /name="Password"/i.test(page))) throw new SsError('E-mailadres of wachtwoord klopt niet', 'auth');
       throw new SsError('Inloggen bij Social Schools mislukt', 'login');
     }
     const code = r.callback.searchParams.get('code');
