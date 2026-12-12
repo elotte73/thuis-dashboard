@@ -207,6 +207,88 @@ app.get('/api/history/today', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// Stroomstromen vandaag, per minuut uit de datalogger:
+// waar het huisverbruik vandaan komt (zon / accu / net), waar de accu mee geladen is (zon / net)
+// en wat het net ziet (ingekocht / teruggeleverd). Zon gaat eerst naar het huis, dan naar de accu, dan het net op.
+let flowsCache = null;
+function flowsToday() {
+  const now = Date.now();
+  if (flowsCache && now - flowsCache.at < 60000) return flowsCache.data;
+  const fsm = require('fs');
+  const dir = path.join(DATA_DIR, 'log');
+  const day = localDate(now);
+  const file = path.join(dir, `${day}.jsonl`);
+  const roles = detectRoles();
+  const out = { available: false, day };
+  if (!roles.p1 || !fsm.existsSync(file)) { flowsCache = { at: now, data: out }; return out; }
+  // Prijs per kwartier (incl. belasting) uit het prijslogboek
+  const prices = [];
+  const pf = path.join(dir, `prices-${day}.jsonl`);
+  if (fsm.existsSync(pf)) {
+    for (const line of fsm.readFileSync(pf, 'utf8').split('\n')) {
+      if (!line) continue;
+      try { const r = JSON.parse(line); if (r.power && r.power.incl != null) prices.push({ t: r.t, p: r.power.incl }); } catch { /* */ }
+    }
+  }
+  const priceAt = (t) => { let p = null; for (const x of prices) { if (x.t <= t + 60000) p = x.p; else break; } return p; };
+  const z = { sunHouse: 0, sunBatt: 0, sunExport: 0, battHouse: 0, battExport: 0, gridHouse: 0, gridBatt: 0, gridBattCost: 0, gridBattPriced: 0 };
+  const meter = {};
+  const first = {}; const lastV = {};
+  let prev = null; let lastT = null; let minutes = 0;
+  const g = (r, id, c) => { const v = ((r.d || {})[id] || {})[c]; return typeof v === 'number' ? v : null; };
+  for (const line of fsm.readFileSync(file, 'utf8').split('\n')) {
+    if (!line) continue;
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    // meterstanden: eerste en laatste waarde van de dag
+    for (const [k, id, c] of [['in', roles.p1, 'meter_power.consumed'], ['out', roles.p1, 'meter_power.returned'], ['sun', roles.solar, 'meter_power.day'], ['chg', roles.battery, 'meter_power.charged'], ['dis', roles.battery, 'meter_power.discharged']]) {
+      if (!id) continue; const v = g(r, id, c); if (v == null) continue;
+      if (first[k] == null) first[k] = v; lastV[k] = v;
+    }
+    const cur = {
+      grid: g(r, roles.p1, 'measure_power') ?? (prev && prev.grid),
+      sol: roles.solar ? (g(r, roles.solar, 'measure_power') ?? (prev && prev.sol) ?? 0) : 0,
+      bat: roles.battery ? (g(r, roles.battery, 'measure_power') ?? (prev && prev.bat) ?? 0) : 0,
+    };
+    prev = cur;
+    if (cur.grid == null) continue;
+    const dtMin = lastT == null ? 1 : Math.min(3, Math.max(0, (r.t - lastT) / 60000));
+    lastT = r.t;
+    if (!dtMin) continue;
+    minutes += dtMin;
+    const k = dtMin / 60000; // W * minuten -> kWh
+    const S = Math.max(0, cur.sol); const C = Math.max(0, cur.bat); const D = Math.max(0, -cur.bat);
+    const house = Math.max(0, cur.grid + S - cur.bat);
+    const sh = Math.min(S, house); let rest = S - sh;
+    const sb = Math.min(rest, C); rest -= sb;
+    const need = house - sh; const bh = Math.min(D, need);
+    z.sunHouse += sh * k; z.sunBatt += sb * k; z.sunExport += rest * k;
+    z.battHouse += bh * k; z.battExport += (D - bh) * k;
+    z.gridHouse += (need - bh) * k;
+    const gb = (C - sb) * k; z.gridBatt += gb;
+    const pr = priceAt(r.t);
+    if (gb > 0 && pr != null) { z.gridBattCost += gb * pr; z.gridBattPriced += gb; }
+  }
+  const d = (k) => (first[k] != null && lastV[k] != null ? Math.max(0, lastV[k] - first[k]) : null);
+  meter.imported = d('in'); meter.exported = d('out'); meter.solar = lastV.sun != null ? lastV.sun : null;
+  meter.charged = d('chg'); meter.discharged = d('dis');
+  const r2 = (v) => (v == null ? null : Math.round(v * 100) / 100);
+  for (const key of Object.keys(z)) z[key] = r2(z[key]);
+  const houseTotal = r2(z.sunHouse + z.battHouse + z.gridHouse);
+  let ev = 0; try { ev = evFromLog(localMs(day), now) || 0; } catch { /* */ }
+  const data = {
+    available: minutes > 30, day, minutes: Math.round(minutes),
+    house: { total: houseTotal, sun: z.sunHouse, battery: z.battHouse, grid: z.gridHouse, ev },
+    battery: { charged: r2(z.sunBatt + z.gridBatt), fromSun: z.sunBatt, fromGrid: z.gridBatt, discharged: r2(z.battHouse + z.battExport), toHouse: z.battHouse, toGrid: z.battExport,
+      gridAvgPrice: z.gridBattPriced > 0.05 ? Math.round((z.gridBattCost / z.gridBattPriced) * 1000) / 1000 : null },
+    grid: { imported: meter.imported != null ? r2(meter.imported) : r2(z.gridHouse + z.gridBatt), exported: meter.exported != null ? r2(meter.exported) : r2(z.sunExport + z.battExport) },
+    solar: { total: meter.solar != null ? r2(meter.solar) : r2(z.sunHouse + z.sunBatt + z.sunExport), toHouse: z.sunHouse, toBattery: z.sunBatt, toGrid: z.sunExport },
+  };
+  data.grid.net = r2((data.grid.imported || 0) - (data.grid.exported || 0));
+  flowsCache = { at: now, data };
+  return data;
+}
+app.get('/api/flows/today', wrap(async (req, res) => res.json(flowsToday())));
+
 // Gasverbruik: per uur vandaag en per dag, uit de geschiedenis van de gasmeterstand
 const { localToIso } = require('./calendars');
 const TZN = process.env.TZ || 'Europe/Amsterdam';

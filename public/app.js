@@ -339,7 +339,7 @@
       ${kpi('c-sun', 'Zon', fmtW(e.solar), esc(capTitle(r.solar, 'inverter_status', cap(r.solar, 'inverter_status')) || ''))}
       ${kpi('c-ok', 'Huis', fmtW(e.house), 'Totaal verbruik nu')}
       ${kpi('c-plain', 'Batterij', soc == null ? '–' : `${nl(soc)}%`, esc(e.battStatus || ''))}
-      ${kpi('c-plain', 'Vandaag verbruikt', fmtKwh(e.today), tariff)}
+      ${kpi('c-plain', 'Van het net vandaag', fmtKwh(e.today), tariff || 'ingekocht')}
       ${kpi('c-plain', 'Gas vandaag', e.gasToday == null ? '–' : `${nl(e.gasToday, 1)} m³`, '')}
 
       <section class="card s8">
@@ -371,6 +371,8 @@
         </div>` : '<p class="muted">Geen thuisbatterij gevonden.</p>'}
         ${b && !dev(b).available ? '<p class="muted">Batterij is onbeschikbaar in Homey.</p>' : ''}
       </section>
+
+      ${flowsCard()}
 
       ${gasCard()}
 
@@ -437,6 +439,40 @@
     try { S.cmp = await api('GET', '/api/history/compare'); schedule(); } catch (e) { /* stil */ }
     try { S.heat = await api('GET', '/api/history/heating'); schedule(); } catch (e) { /* stil */ }
     try { S.costs = await api('GET', '/api/history/costs'); schedule(); } catch (e) { /* stil */ }
+    try { S.flows = await api('GET', '/api/flows/today'); schedule(); } catch (e) { /* stil */ }
+  }
+
+  // ----- Stroom vandaag: herkomst van het huisverbruik, accu en net -----
+  function flowsCard() {
+    const f = S.flows;
+    if (!f || !f.available) return '';
+    const k = (v) => (v == null ? '–' : `${nl(v, v >= 10 ? 1 : 2)} kWh`);
+    const bar = (parts, total) => {
+      const t = Math.max(0.001, total || parts.reduce((a, p) => a + (p.v || 0), 0));
+      return `<div class="fl-bar">${parts.filter((p) => p.v > 0.005).map((p) => `<i class="${p.c}" style="width:${(p.v / t) * 100}%" title="${esc(p.l)}: ${k(p.v)}"></i>`).join('')}</div>
+        <div class="fl-leg">${parts.map((p) => `<span><b class="${p.c}"></b>${esc(p.l)} <strong>${k(p.v)}</strong></span>`).join('')}</div>`;
+    };
+    const h = f.house; const b = f.battery; const g = f.grid;
+    const sunPct = h.total ? Math.round(((h.sun + h.battery) / h.total) * 100) : null;
+    const eur = (v) => (v == null ? '–' : `€ ${nl(v, 2)}`);
+    return `<section class="card s8">
+      <div class="card-head"><h2>Stroom vandaag</h2><span>tot nu · per minuut berekend</span></div>
+      <div class="fl-row">
+        <div class="fl-h"><span>Verbruik huis${h.ev > 0.2 ? ' + auto' : ''}</span><strong>${k(h.total)}</strong></div>
+        ${bar([{ l: 'Zon direct', v: h.sun, c: 'f-sun' }, { l: 'Accu', v: h.battery, c: 'f-bat' }, { l: 'Net', v: h.grid, c: 'f-grid' }], h.total)}
+        <div class="fl-note muted">${sunPct != null ? `${sunPct}% uit eigen zon of accu` : ''}${h.ev > 0.2 ? ` · waarvan auto ± ${nl(h.ev, 1)} kWh` : ''}</div>
+      </div>
+      <div class="fl-row">
+        <div class="fl-h"><span>Accu geladen</span><strong>${k(b.charged)}</strong></div>
+        ${bar([{ l: 'Uit zon', v: b.fromSun, c: 'f-sun' }, { l: 'Van net', v: b.fromGrid, c: 'f-grid' }], b.charged)}
+        <div class="fl-note muted">Ontladen ${k(b.discharged)}${b.toGrid > 0.05 ? ` (waarvan ${k(b.toGrid)} naar het net)` : ''}${b.gridAvgPrice != null ? ` · van het net geladen voor gem. ${eur(b.gridAvgPrice)}/kWh` : ''}</div>
+      </div>
+      <div class="fl-row">
+        <div class="fl-h"><span>Net (wat Zonneplan ziet)</span><strong>${k(g.net)} netto</strong></div>
+        ${bar([{ l: 'Ingekocht', v: g.imported, c: 'f-grid' }, { l: 'Teruggeleverd', v: g.exported, c: 'f-ret' }])}
+        <div class="fl-note muted">Ingekocht min teruggeleverd (saldering t/m 2026)</div>
+      </div>
+    </section>`;
   }
 
   // ----- Gas: per uur vandaag en per dag -----

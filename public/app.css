@@ -638,3 +638,16 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 .sec-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .sec-row .linkbtn { font-size: 13px; font-weight: 600; }
 .more-row { display: flex; justify-content: center; margin: 6px 0 14px; }
+
+/* Stroom vandaag */
+.fl-row { display: flex; flex-direction: column; gap: 6px; }
+.fl-row + .fl-row { padding-top: 12px; border-top: 1px solid var(--line); }
+.fl-h { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; font-weight: 600; }
+.fl-h strong { font-size: 16px; }
+.fl-bar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: var(--chip); }
+.fl-bar i { display: block; height: 100%; }
+.fl-leg { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--text2); }
+.fl-leg span { display: inline-flex; align-items: center; gap: 6px; }
+.fl-leg b { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.fl-note { font-size: 12px; }
+.f-sun { background: #F59E0B; } .f-bat { background: #10B981; } .f-grid { background: #6366F1; } .f-ret { background: #38BDF8; }
