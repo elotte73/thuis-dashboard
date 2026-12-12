@@ -344,9 +344,9 @@
 
       <section class="card s8">
         <div class="card-head"><h2>Verbruik en zon per uur <small class="muted" style="font-weight:500;font-size:12px">kWh</small></h2>
-          <div class="legend"><span><i style="background:var(--accent)"></i>Huis</span><span><i style="background:var(--ring)"></i>Zon</span></div></div>
+          ${S.flows && S.flows.available && S.flows.hourly ? '<span class="muted gz-small">links verbruik huis · rechts zon opgewekt</span>' : '<div class="legend"><span><i style="background:var(--accent)"></i>Huis</span><span><i style="background:var(--ring)"></i>Zon</span></div>'}</div>
         ${chart()}
-        <div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+        ${S.flows && S.flows.available && S.flows.hourly ? '' : '<div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>'}
       </section>
 
       <section class="card s4" style="grid-row: span 2">
@@ -407,7 +407,28 @@
     </div>`;
   }
 
+  // Uurgrafiek uit de datalogger: verbruik huis opgebouwd uit zon / accu / net, met daarnaast de zonne-opwek
+  function flowChart(hr) {
+    const max = Math.max(1, ...hr.map((x) => Math.max(x.sun + x.batt + x.grid, x.prod)));
+    const kwh = (wh) => (wh < 50 ? '' : nl(wh / 1000, wh >= 10000 ? 0 : 1));
+    const pct = (wh) => `${(wh / max) * 100}%`;
+    let cols = '';
+    for (let i = 0; i < 24; i++) {
+      const x = hr[i]; const use = x.sun + x.batt + x.grid;
+      const hh = String(i).padStart(2, '0');
+      cols += `<div class="col hcol2" title="${hh}:00 – huis ${kwh(use) || 0} kWh (zon ${nl(x.sun / 1000, 2)}, accu ${nl(x.batt / 1000, 2)}, net ${nl(x.grid / 1000, 2)}) · zon opgewekt ${nl(x.prod / 1000, 2)} kWh${x.exp >= 50 ? ` · teruggeleverd ${nl(x.exp / 1000, 2)} kWh` : ''}">
+        <div class="bwrap">${use >= 1 ? `<div class="b-stack" style="height:${pct(use)}"><span>${kwh(use)}</span>${x.grid ? `<i class="f-grid" style="flex:${x.grid}"></i>` : ''}${x.batt ? `<i class="f-bat" style="flex:${x.batt}"></i>` : ''}${x.sun ? `<i class="f-sun" style="flex:${x.sun}"></i>` : ''}</div>` : ''}</div>
+        <div class="bwrap">${x.prod >= 1 ? `<div class="b-sun b-prod" style="height:${pct(x.prod)}"><span>${kwh(x.prod)}</span></div>` : ''}</div>
+      </div>`;
+    }
+    const t = (k) => hr.reduce((a, x) => a + x[k], 0) / 1000;
+    return `<div class="chart hchart2">${cols}</div>
+      <div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      <div class="fl-leg" style="margin-top:6px"><span><b class="f-sun"></b>Zon direct <strong>${nl(t('sun'), 1)} kWh</strong></span><span><b class="f-bat"></b>Accu <strong>${nl(t('batt'), 1)} kWh</strong></span><span><b class="f-grid"></b>Net <strong>${nl(t('grid'), 1)} kWh</strong></span><span><b class="b-prod"></b>Zon opgewekt <strong>${nl(t('prod'), 1)} kWh</strong></span></div>`;
+  }
+
   function chart() {
+    if (S.flows && S.flows.available && Array.isArray(S.flows.hourly)) return flowChart(S.flows.hourly);
     const h = S.history;
     if (!h || (!h.consumption && !h.solar)) return '<div class="chart" style="align-items:center;justify-content:center"><span class="muted">Nog geen gegevens voor vandaag</span></div>';
     // Huisverbruik (net + zon ± batterij); valt terug op netafname als er geen huiswaarde is
@@ -443,6 +464,25 @@
   }
 
   // ----- Stroom vandaag: herkomst van het huisverbruik, accu en net -----
+  // Wat zon en accu vandaag opleveren, gerekend met de stroomprijs van het moment zelf
+  function valueRow(f) {
+    const v = f.value;
+    const eur = (x) => `€ ${nl(x, 2)}`;
+    const per = (p) => (p != null ? ` <small class="muted">(gem. ${eur(p)}/kWh)</small>` : '');
+    const sign = (x) => (x >= 0 ? eur(x) : `− ${eur(-x)}`);
+    return `<div class="fl-row">
+      <div class="fl-h"><span>Opbrengst zon en accu</span><strong class="${v.total >= 0 ? 'fl-pos' : 'fl-neg'}">${sign(v.total)}</strong></div>
+      <div class="fl-val">
+        <div><span><b class="f-sun"></b>Zon direct in huis</span><strong>${eur(v.sunHouse)}</strong>${per(v.sunHousePrice)}</div>
+        <div><span><b class="f-ret"></b>Zon teruggeleverd</span><strong>${eur(v.sunExport)}</strong></div>
+        <div><span><b class="f-bat"></b>Accu aan huis</span><strong>${eur(v.battHouse)}</strong>${per(v.battHousePrice)}</div>
+        ${v.battExport >= 0.01 ? `<div><span><b class="f-bat"></b>Accu teruggeleverd</span><strong>${eur(v.battExport)}</strong></div>` : ''}
+        <div><span><b class="f-grid"></b>Accu laden van net</span><strong>− ${eur(v.gridBatt)}</strong></div>
+        <div><span><b class="f-sun"></b>Zon in accu i.p.v. terugleveren</span><strong>− ${eur(v.sunBattMissed)}</strong></div>
+      </div>
+      <div class="fl-note muted">Accu netto ${sign(v.accuNet)} · elke kWh tegen de prijs van dat kwartier (incl. belasting; teruglevering met saldering, inkoopvergoeding en zonnebonus uit je contract)${v.coverage < 95 ? ` · prijzen voor ${v.coverage}% van de dag bekend` : ''}</div>
+    </div>`;
+  }
   function flowsCard() {
     const f = S.flows;
     if (!f || !f.available) return '';
@@ -472,6 +512,7 @@
         ${bar([{ l: 'Ingekocht', v: g.imported, c: 'f-grid' }, { l: 'Teruggeleverd', v: g.exported, c: 'f-ret' }])}
         <div class="fl-note muted">Ingekocht min teruggeleverd (saldering t/m 2026)</div>
       </div>
+      ${f.value ? valueRow(f) : ''}
     </section>`;
   }
 

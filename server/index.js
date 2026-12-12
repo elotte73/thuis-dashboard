@@ -210,6 +210,17 @@ app.get('/api/history/today', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// Terugleververgoeding volgens het contract: marktprijs + inkoopvergoeding (+ energiebelasting zolang er gesaldeerd wordt)
+// + zonnebonus (percentage van marktprijs + inkoopvergoeding, alleen als dat positief is).
+// De marktprijs halen we uit de Zonneplan-prijs inclusief belasting min de energiebelasting, gedeeld door 1,21 (btw).
+function exportPrice(pt, t) {
+  const eb = settings.ebPower; const fee = settings.returnFee == null ? 0.02 : settings.returnFee; const bonus = (settings.sunBonusPct || 0) / 100;
+  if (eb == null) return t < SALDERING_TOT ? pt.incl : (pt.excl != null ? pt.excl : pt.incl);
+  const market = (pt.incl - eb) / 1.21 - fee;
+  const base = market + fee;
+  return base + (t < SALDERING_TOT ? eb : 0) + (base > 0 ? base * bonus : 0);
+}
+
 // Stroomstromen vandaag, per minuut uit de datalogger:
 // waar het huisverbruik vandaan komt (zon / accu / net), waar de accu mee geladen is (zon / net)
 // en wat het net ziet (ingekocht / teruggeleverd). Zon gaat eerst naar het huis, dan naar de accu, dan het net op.
@@ -230,11 +241,16 @@ function flowsToday() {
   if (fsm.existsSync(pf)) {
     for (const line of fsm.readFileSync(pf, 'utf8').split('\n')) {
       if (!line) continue;
-      try { const r = JSON.parse(line); if (r.power && r.power.incl != null) prices.push({ t: r.t, p: r.power.incl }); } catch { /* */ }
+      try { const r = JSON.parse(line); if (r.power && r.power.incl != null) prices.push({ t: r.t, p: r.power.incl, pt: r.power }); } catch { /* */ }
     }
   }
-  const priceAt = (t) => { let p = null; for (const x of prices) { if (x.t <= t + 60000) p = x.p; else break; } return p; };
+  let pi = 0;
+  const ptAt = (t) => { while (pi + 1 < prices.length && prices[pi + 1].t <= t + 60000) pi++; return prices.length && prices[pi].t <= t + 60000 ? prices[pi].pt : null; };
+  const priceAt = (t) => { const pt = ptAt(t); return pt ? pt.incl : null; };
   const z = { sunHouse: 0, sunBatt: 0, sunExport: 0, battHouse: 0, battExport: 0, gridHouse: 0, gridBatt: 0, gridBattCost: 0, gridBattPriced: 0 };
+  // Waarde tegen de prijs van dat moment: zon en accu die het huis voeden besparen inkoop; teruglevering levert de vergoeding op
+  const v = { sunHouse: 0, battHouse: 0, sunExport: 0, battExport: 0, sunBattMissed: 0, gridBatt: 0, priced: 0, unpriced: 0 };
+  const hourly = Array.from({ length: 24 }, () => ({ sun: 0, batt: 0, grid: 0, prod: 0, exp: 0, chg: 0 }));
   const meter = {};
   const first = {}; const lastV = {};
   let prev = null; let lastT = null; let minutes = 0;
@@ -268,8 +284,18 @@ function flowsToday() {
     z.battHouse += bh * k; z.battExport += (D - bh) * k;
     z.gridHouse += (need - bh) * k;
     const gb = (C - sb) * k; z.gridBatt += gb;
-    const pr = priceAt(r.t);
+    const pt = ptAt(r.t); const pr = pt ? pt.incl : null;
     if (gb > 0 && pr != null) { z.gridBattCost += gb * pr; z.gridBattPriced += gb; }
+    if (pt) {
+      const ex = exportPrice(pt, r.t);
+      v.sunHouse += sh * k * pr; v.battHouse += bh * k * pr;
+      v.sunExport += rest * k * ex; v.battExport += (D - bh) * k * ex;
+      v.sunBattMissed += sb * k * ex; v.gridBatt += gb * pr;
+      v.priced += dtMin;
+    } else v.unpriced += dtMin;
+    const hr = Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZN, hour: '2-digit', hourCycle: 'h23' }).format(new Date(r.t))) % 24;
+    const H = hourly[hr]; const wh = dtMin / 60; // W * minuten -> Wh
+    H.sun += sh * wh; H.batt += bh * wh; H.grid += (need - bh) * wh; H.prod += S * wh; H.exp += (rest + D - bh) * wh; H.chg += C * wh;
   }
   const d = (k) => (first[k] != null && lastV[k] != null ? Math.max(0, lastV[k] - first[k]) : null);
   meter.imported = d('in'); meter.exported = d('out'); meter.solar = lastV.sun != null ? lastV.sun : null;
@@ -287,6 +313,19 @@ function flowsToday() {
     solar: { total: meter.solar != null ? r2(meter.solar) : r2(z.sunHouse + z.sunBatt + z.sunExport), toHouse: z.sunHouse, toBattery: z.sunBatt, toGrid: z.sunExport },
   };
   data.grid.net = r2((data.grid.imported || 0) - (data.grid.exported || 0));
+  const e2 = (x) => Math.round(x * 100) / 100;
+  if (v.priced > 30) {
+    const accuNet = v.battHouse + v.battExport - v.gridBatt - v.sunBattMissed;
+    data.value = {
+      sunHouse: e2(v.sunHouse), battHouse: e2(v.battHouse), sunExport: e2(v.sunExport), battExport: e2(v.battExport),
+      gridBatt: e2(v.gridBatt), sunBattMissed: e2(v.sunBattMissed), accuNet: e2(accuNet),
+      sunTotal: e2(v.sunHouse + v.sunExport), total: e2(v.sunHouse + v.sunExport + accuNet),
+      coverage: Math.round((v.priced / Math.max(1, v.priced + v.unpriced)) * 100),
+      sunHousePrice: z.sunHouse > 0.05 ? Math.round((v.sunHouse / z.sunHouse) * 1000) / 1000 : null,
+      battHousePrice: z.battHouse > 0.05 ? Math.round((v.battHouse / z.battHouse) * 1000) / 1000 : null,
+    };
+  }
+  data.hourly = hourly.map((H) => ({ sun: Math.round(H.sun), batt: Math.round(H.batt), grid: Math.round(H.grid), prod: Math.round(H.prod), exp: Math.round(H.exp), chg: Math.round(H.chg) }));
   flowsCache = { at: now, data };
   return data;
 }
@@ -413,13 +452,7 @@ async function zonneplanCosts(p1, dev, now) {
   // Terugleververgoeding volgens het contract: marktprijs + inkoopvergoeding (+ energiebelasting zolang er gesaldeerd wordt)
   // + zonnebonus (percentage van marktprijs + inkoopvergoeding, alleen als dat positief is).
   // De marktprijs halen we uit de Zonneplan-prijs inclusief belasting min de energiebelasting, gedeeld door 1,21 (btw).
-  const eb = settings.ebPower; const fee = settings.returnFee == null ? 0.02 : settings.returnFee; const bonus = (settings.sunBonusPct || 0) / 100;
-  const returnPrice = (pt, t) => {
-    if (eb == null) return t < SALDERING_TOT ? pt.incl : pt.excl; // geen contractgegevens: eenvoudige benadering
-    const market = (pt.incl - eb) / 1.21 - fee; // kale marktprijs (de levering bevat ook een inkoopvergoeding; benadering)
-    const base = market + fee;
-    return base + (t < SALDERING_TOT ? eb : 0) + (base > 0 ? base * bonus : 0);
-  };
+  const returnPrice = exportPrice;
   // Kosten over een periode: per uur verbruik keer de prijs van dat uur (of een gemiddelde als terugval)
   // Onmogelijke uurwaarden (meterfout, sprong in de gegevens) tellen niet mee: liever niets dan iets verkeerds
   const MAX_PER_HOUR = { in: 15, out: 15, gas: 10 };

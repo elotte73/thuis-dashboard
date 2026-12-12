@@ -548,8 +548,13 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
   .jst-grid > .s5, .jst-grid > .s4, .jst-grid > .s3 { grid-column: span 12; }
   .gz-menu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gz-row3 { grid-template-columns: 1fr; }
-  .gz-set-wrap { grid-template-columns: 1fr; }
-  .gz-set-nav { flex-direction: row; overflow-x: auto; }
+  .gz-set-wrap { grid-template-columns: 1fr; grid-template-rows: auto auto; min-height: 0; }
+  .gz-set-nav { flex-direction: row; flex-wrap: wrap; overflow: visible; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .gz-set-nav button { height: 38px; padding: 0 12px; background: var(--soft); flex: 0 0 auto; }
+  .gz-set:has(.gz-pal) { flex-direction: column; align-items: flex-start; }
+  .gz-pal { display: flex !important; flex-direction: row !important; flex-wrap: wrap; gap: 8px; }
+  .gz-set .gz-btns { flex-wrap: wrap; }
+  .gz-set { flex-wrap: wrap; }
   .gz-f.row > span { width: 100%; } .gz-f.row em { padding-left: 0; }
   .gz-items { grid-template-columns: 1fr; }
   .gz-scroll { max-height: none; }
@@ -607,8 +612,8 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 
 .chart.hchart2 .col.hcol2 { flex-direction: row; align-items: flex-end; justify-content: center; gap: 1px; }
 .hcol2 .bwrap { flex: 1; height: 100%; display: flex; align-items: flex-end; }
-.hcol2 .b-use, .hcol2 .b-sun { width: 100%; position: relative; }
-.hcol2 .b-use span, .hcol2 .b-sun span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 2px; font-size: 9px; letter-spacing: -0.3px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.hcol2 .b-use, .hcol2 .b-sun, .hcol2 .b-stack { width: 100%; position: relative; }
+.hcol2 .b-use span, .hcol2 .b-sun span, .hcol2 .b-stack span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 2px; font-size: 9px; letter-spacing: -0.3px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .chart-tot { font-size: 12px; margin-top: 6px; }
 @media (max-width: 720px) { .hcol2 span { display: none; } }
 
@@ -679,3 +684,14 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 .ss-gallery img { width: 100%; height: 160px; object-fit: cover; border-radius: 10px; background: var(--chip); }
 .ss-files { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 700px) { .ss-list { grid-template-columns: minmax(0, 1fr); } .ss-login { grid-template-columns: minmax(0, 1fr); } }
+.chart .b-stack { display: flex; flex-direction: column; border-radius: 3px; overflow: visible; position: relative; }
+.chart .b-stack i { display: block; min-height: 0; }
+.chart .b-stack i:first-of-type { border-radius: 3px 3px 0 0; }
+.chart .b-stack i:last-of-type { border-radius: 0 0 3px 3px; }
+.chart .b-prod, .fl-leg b.b-prod { background: repeating-linear-gradient(135deg, #FCD34D 0 4px, #FDE68A 4px 8px); box-shadow: inset 0 0 0 1px #F59E0B; }
+.fl-val { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 20px; font-size: 13px; }
+.fl-val > div { display: flex; align-items: baseline; gap: 6px; }
+.fl-val > div span { display: inline-flex; align-items: center; gap: 6px; color: var(--text2); flex: 1; min-width: 0; }
+.fl-val b { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
+.fl-pos { color: #16A34A; } .fl-neg { color: #DC2626; }
+@media (max-width: 700px) { .fl-val { grid-template-columns: minmax(0, 1fr); } }
