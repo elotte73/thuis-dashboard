@@ -64,7 +64,7 @@
       else if (msg.type === 'device') { if (S.devices[msg.device.id]) Object.assign(S.devices[msg.device.id], msg.device); }
       else if (msg.type === 'status') { S.status = msg.status; S.error = msg.error; }
       else if (msg.type === 'settings') S.settings = msg.settings;
-      else if (msg.type === 'family' || msg.type === 'agenda') { if (window.Gezin) window.Gezin.onMessage(msg); return; }
+      else if (msg.type === 'family' || msg.type === 'agenda') { if (msg.type === 'family') loadScoresSoon(); if (window.Gezin) window.Gezin.onMessage(msg); return; }
       else if (msg.type === 'sonos') { S.sonos = msg.sonos; ui.sonosRx = Date.now(); }
       else if (msg.type === 'spotify') { S.spotify = msg.spotify; if (!msg.spotify.connected) { SP.mine = null; SP.results = null; } }
       schedule();
@@ -204,8 +204,46 @@
       </section>
       ${lampenCard('s7')}
       ${screensCard('s5')}
-      ${muziekStrip()}
+      ${(() => { const pc = puntenCard('s4'); return muziekStrip(pc ? 's8' : 's12') + pc; })()}
     </div>`;
+  }
+
+  // ---------- punten (klein staafdiagram, gegevens van het Gezin-tabblad) ----------
+  async function loadScores() {
+    try {
+      const d = new Date();
+      const t = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const r = await fetch(`/api/family?date=${t}`);
+      if (!r.ok) return;
+      ui.scores = await r.json();
+      schedule();
+    } catch (e) { /* geen punten tonen */ }
+  }
+  let scoreTimer;
+  function loadScoresSoon() { clearTimeout(scoreTimer); scoreTimer = setTimeout(loadScores, 400); }
+
+  function puntenCard(span) {
+    const f = ui.scores;
+    if (!f || !f.profiles || !f.profiles.length) return '';
+    const pts = f.points || {};
+    const wk = f.weekPoints || {};
+    const people = [...f.profiles].sort((a, b) => (pts[b.id] || 0) - (pts[a.id] || 0));
+    const max = Math.max(1, ...people.map((p) => pts[p.id] || 0));
+    const lead = (wk[people.slice().sort((a, b) => (wk[b.id] || 0) - (wk[a.id] || 0))[0].id] || 0) > 0
+      ? people.slice().sort((a, b) => (wk[b.id] || 0) - (wk[a.id] || 0))[0].id : null;
+    const rows = people.map((p) => {
+      const v = pts[p.id] || 0;
+      const w = wk[p.id] || 0;
+      return `<div class="pt-row" style="--c:${esc(p.color || '#6B7280')}">
+        <span class="pt-name">${esc(p.name)}${lead === p.id ? ' <span class="pt-crown" title="Meeste punten deze week">★</span>' : ''}</span>
+        <span class="pt-bar"><i style="width:${Math.max(v ? 4 : 0, Math.round((v / max) * 100))}%"></i></span>
+        <span class="pt-val"><b>${v}</b>${w ? `<small>+${w}</small>` : ''}</span>
+      </div>`;
+    }).join('');
+    return `<section class="card ${span}">
+      <div class="card-head"><h2>Punten</h2><button type="button" class="linkbtn" data-tab="gezin">Naar Gezin</button></div>
+      <div class="pt-list">${rows}</div>
+    </section>`;
   }
 
   function klimaatCard(span) {
@@ -814,7 +852,7 @@
     return parts.join(' · ');
   }
 
-  function muziekStrip() {
+  function muziekStrip(span = 's12') {
     const list = speakers();
     if (!list.length) return '';
     const playing = groups().filter((g) => g.list.some((d) => np(d).playing));
@@ -826,7 +864,7 @@
         <button type="button" class="tile-btn" data-act="sp-play" data-id="${esc(d.id)}" aria-label="Pauzeer ${esc(shortName(d))}">${ICON.pause}</button>
       </div>`;
     }).join('');
-    return `<section class="card s12">
+    return `<section class="card ${span}">
       <div class="card-head"><h2>Muziek</h2><button type="button" class="linkbtn" data-tab="muziek">Kies wat er speelt</button></div>
       ${items ? `<div class="np-mini-list">${items}</div>` : '<p class="muted" style="margin:0">Er speelt nu niets.</p>'}
     </section>`;
@@ -1545,6 +1583,8 @@
 
   tick();
   setInterval(tick, 15000);
+  loadScores();
+  setInterval(loadScores, 5 * 60 * 1000);
   setInterval(() => { if (ui.tab === 'energie') loadHistory(); }, 5 * 60 * 1000);
   setInterval(updateProgress, 1000);
   api('GET', '/api/state').then((st) => { checkVersion(st.version); Object.assign(S, st); render(); }).catch(() => {});

@@ -234,43 +234,10 @@
   }
 
   // ---------- scorebord: punten van iedereen in één oogopslag ----------
-  function scoreCard() {
-    const f = G.fam;
-    const wk = f.weekPoints || {};
-    const people = [...f.profiles].sort((a, b) => (wk[b.id] || 0) - (wk[a.id] || 0) || (f.points[b.id] || 0) - (f.points[a.id] || 0));
-    const top = people.length && (wk[people[0].id] || 0) > 0 ? people[0].id : null;
-    const tiles = people.map((p) => {
-      const lv = f.levels[p.id] || { level: 1, rank: 'Rookie', xpInLevel: 0, xpPerLevel: 50 };
-      const streak = f.streaks[p.id] || 0;
-      const mine = f.tasks.filter((t) => t.who === p.id);
-      const done = mine.filter((t) => t.status === 'done' || t.status === 'approved').length;
-      const pending = mine.filter((t) => t.status === 'pending').length;
-      const goal = (f.goals || []).find((x) => x.who === p.id);
-      const pct = Math.round((lv.xpInLevel / lv.xpPerLevel) * 100);
-      return `<button type="button" class="gz-score ${top === p.id ? 'lead' : ''}" style="--c:${esc(p.color)}" data-gz="open-person" data-id="${esc(p.id)}" aria-label="Naar ${esc(p.name)}">
-        ${top === p.id ? `<span class="gz-crown" title="Meeste punten deze week">${icon('crown', 16, 2.2)}</span>` : ''}
-        <div class="gz-score-h">${avatar(p, 40)}<div><b>${esc(p.name)}</b><small>Level ${lv.level} · ${esc(lv.rank)}</small></div></div>
-        <div class="gz-score-pts"><strong>${f.points[p.id] || 0}</strong><span>punten</span></div>
-        <div class="gz-score-bar"><i style="width:${pct}%"></i></div>
-        <div class="gz-score-meta">
-          <span>+${wk[p.id] || 0} deze week</span>
-          <span>${icon('flame', 13, 2.2)} ${streak} ${streak === 1 ? 'dag' : 'dagen'}</span>
-          <span>${mine.length ? `${done}/${mine.length} taken${pending ? ` · ${pending} wacht` : ''}` : 'geen taken'}</span>
-        </div>
-        ${goal ? `<div class="gz-score-goal"><small>${esc(goal.title)}</small><div class="gz-score-bar thin"><i style="width:${Math.min(100, Math.round(((f.points[p.id] || 0) / goal.target) * 100))}%"></i></div><small>${f.points[p.id] || 0}/${goal.target}</small></div>` : ''}
-      </button>`;
-    }).join('');
-    return `<section class="card s12 gz-scoreboard">
-        <div class="card-head"><h2>Scorebord</h2><span>deze week · tik op iemand voor zijn of haar pagina</span></div>
-        <div class="gz-scores" style="--n:${people.length}">${tiles}</div>
-      </section>`;
-  }
-
   function homePage() {
     const d = new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
     return `${topRow('Gezin', d.charAt(0).toUpperCase() + d.slice(1))}
     <div class="grid">
-      ${scoreCard()}
       ${agendaCard('s5', G.who, 4)}
       ${tasksCard('s4')}
       ${routineCard('s3')}
