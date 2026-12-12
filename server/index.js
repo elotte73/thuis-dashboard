@@ -189,9 +189,21 @@ app.post('/api/covers', wrap(async (req, res) => {
 
 app.get('/api/history/today', wrap(async (req, res) => {
   const roles = detectRoles();
-  const out = { consumption: null, solar: null };
-  if (roles.p1) out.consumption = await homey.hourlyToday(roles.p1).catch(() => null);
-  if (roles.solar) out.solar = await homey.hourlyToday(roles.solar).catch(() => null);
+  const out = { consumption: null, solar: null, battery: null, house: null };
+  const [grid, solar, batt] = await Promise.all([
+    roles.p1 ? homey.hourlyToday(roles.p1).catch(() => null) : null,
+    roles.solar ? homey.hourlyToday(roles.solar).catch(() => null) : null,
+    roles.battery ? homey.hourlyToday(roles.battery).catch(() => null) : null,
+  ]);
+  out.consumption = grid; out.solar = solar; out.battery = batt;
+  // Huisverbruik = netafname + zon - wat de batterij laadt (+) / + wat hij ontlaadt (-)
+  if (grid) {
+    out.house = grid.map((g, i) => {
+      if (g == null) return null;
+      const v = g + ((solar && solar[i]) || 0) - ((batt && batt[i]) || 0);
+      return Math.max(0, Math.round(v));
+    });
+  }
   res.json(out);
 }));
 

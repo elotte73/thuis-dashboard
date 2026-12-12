@@ -206,6 +206,8 @@ class FamilyStore extends EventEmitter {
       points: this.data.points,
       levels: Object.fromEntries(this.data.profiles.map((p) => [p.id, this.level(p.id)])),
       streaks: Object.fromEntries(this.data.profiles.map((p) => [p.id, this.streak(p.id)])),
+      // punten verdiend deze week (vanaf maandag), voor het scorebord
+      weekPoints: Object.fromEntries(this.data.profiles.map((p) => [p.id, (this.data.history || []).filter((h) => h.who === p.id && h.amount > 0 && String(h.at).slice(0, 10) >= monday).reduce((t, h) => t + h.amount, 0)])),
       goals: this.data.goals,
       menu: week.map((d) => ({ date: d, ...(this.data.menu[d] || {}) })),
       lists: this.data.lists,

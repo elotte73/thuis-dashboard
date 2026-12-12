@@ -305,8 +305,8 @@
       ${kpi('c-plain', 'Gas vandaag', e.gasToday == null ? '–' : `${nl(e.gasToday, 1)} m³`, '')}
 
       <section class="card s8">
-        <div class="card-head"><h2>Verbruik en zon per uur</h2>
-          <div class="legend"><span><i style="background:var(--accent)"></i>Verbruik</span><span><i style="background:var(--ring)"></i>Zon</span></div></div>
+        <div class="card-head"><h2>Verbruik en zon per uur <small class="muted" style="font-weight:500;font-size:12px">kWh</small></h2>
+          <div class="legend"><span><i style="background:var(--accent)"></i>Huis</span><span><i style="background:var(--ring)"></i>Zon</span></div></div>
         ${chart()}
         <div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
       </section>
@@ -370,18 +370,25 @@
   function chart() {
     const h = S.history;
     if (!h || (!h.consumption && !h.solar)) return '<div class="chart" style="align-items:center;justify-content:center"><span class="muted">Nog geen gegevens voor vandaag</span></div>';
-    const use = h.consumption || [];
+    // Huisverbruik (net + zon ± batterij); valt terug op netafname als er geen huiswaarde is
+    const use = h.house || h.consumption || [];
     const sun = h.solar || [];
+    const grid = h.consumption || [];
     const max = Math.max(1, ...use.filter((v) => v != null).map(Math.abs), ...sun.filter((v) => v != null));
+    const kwh = (w) => (w == null || w < 50 ? '' : nl(w / 1000, w >= 10000 ? 0 : 1));
     let cols = '';
     for (let i = 0; i < 24; i++) {
       const u = use[i] == null ? 0 : Math.max(0, use[i]);
       const s = sun[i] == null ? 0 : Math.max(0, sun[i]);
-      cols += `<div class="col" title="${String(i).padStart(2, '0')}:00 – verbruik ${fmtW(use[i])}, zon ${fmtW(sun[i])}">
-        ${s ? `<div class="b-sun" style="height:${(s / max) * 100}%"></div>` : ''}
-        ${u ? `<div class="b-use" style="height:${(u / max) * 100}%"></div>` : ''}</div>`;
+      const g = grid[i];
+      cols += `<div class="col hcol2" title="${String(i).padStart(2, '0')}:00 – huis ${fmtW(use[i])} (${kwh(use[i]) || 0} kWh), zon ${fmtW(sun[i])}${g != null ? `, net ${fmtW(g)}` : ''}">
+        <div class="bwrap">${u ? `<div class="b-use" style="height:${(u / max) * 100}%"><span>${kwh(u)}</span></div>` : ''}</div>
+        <div class="bwrap">${s ? `<div class="b-sun" style="height:${(s / max) * 100}%"><span>${kwh(s)}</span></div>` : ''}</div>
+      </div>`;
     }
-    return `<div class="chart">${cols}</div>`;
+    const tot = (arr) => arr.reduce((t, v) => t + (v > 0 ? v : 0), 0) / 1000;
+    return `<div class="chart hchart2">${cols}</div>
+      <div class="chart-tot muted">Vandaag tot nu: huis <b>${nl(tot(use), 1)} kWh</b> · zon <b>${nl(tot(sun), 1)} kWh</b>${h.house ? ` · van het net <b>${nl(tot(grid), 1)} kWh</b>` : ''}</div>`;
   }
 
   async function loadHistory() {
@@ -904,9 +911,22 @@
       </div>`;
     }).join('');
 
+    // Groepsvolume: één schuif voor alle gekoppelde speakers (verschuift ze samen, verhoudingen blijven)
+    const grpOn = grp.filter((d) => d.available);
+    const gAvg = grpOn.length ? Math.round(grpOn.reduce((t, d) => t + (Number(d.caps.volume_set) || 0) * 100, 0) / grpOn.length) : 0;
+    const gMuted = grpOn.length > 0 && grpOn.every((d) => d.caps.volume_mute);
+    const groupVol = grpOn.length > 1 ? `<div class="sp-row group-vol">
+        <div class="sp-head"><div class="name"><strong>${EQ}Groep</strong><span>${esc(grpOn.map(shortName).join(' + '))}</span></div></div>
+        <div class="vol">
+          <button type="button" class="ctrl sm ${gMuted ? 'on' : ''}" data-act="sp-gmute" aria-pressed="${gMuted}" aria-label="${gMuted ? 'Geluid aan' : 'Dempen'} voor de hele groep">${gMuted ? ICON.mute : ICON.vol}</button>
+          <input type="range" min="0" max="100" step="1" value="${gAvg}" data-gvol="${esc(grpOn.map((d) => d.id).join(','))}" aria-label="Volume van de hele groep" style="--v:${gAvg}%">
+          <span class="vol-val" id="gvol-val">${gAvg}</span>
+        </div>
+      </div>` : '';
+
     const spCard = `<section class="card s4 sp-card">
       <div class="card-head"><h2>Speakers</h2><span>tik op een naam om te kiezen</span></div>
-      <div class="rows">${spRows}</div>
+      <div class="rows">${groupVol}${spRows}</div>
     </section>`;
 
     const items = ui.srcTab === 'favorite' ? M.favorites : M.playlists;
@@ -1197,6 +1217,11 @@
     } else if (act === 'sp-mute') {
       d.caps.volume_mute = !d.caps.volume_mute; render();
       await setCap(id, 'volume_mute', d.caps.volume_mute);
+    } else if (act === 'sp-gmute') {
+      const members = groupOf(selectedSpeaker()).filter((x) => x.available);
+      const next = !members.every((x) => x.caps.volume_mute);
+      members.forEach((x) => { x.caps.volume_mute = next; }); render();
+      await Promise.all(members.map((x) => setCap(x.id, 'volume_mute', next)));
     } else if (act === 'sp-join' || act === 'sp-leave') {
       const sel = selectedSpeaker();
       ui.pendingJoin[id] = true; render();
@@ -1273,6 +1298,36 @@
     const lbl = document.getElementById(`vol-${el.dataset.vol}`);
     if (lbl) lbl.textContent = el.value;
     el.style.setProperty('--v', `${el.value}%`);
+  });
+  // Groepsschuif: alle leden schuiven even ver mee (zoals in de Sonos-app), begrensd op 0-100
+  const groupTargets = (el) => {
+    const ids = el.dataset.gvol.split(',').filter(Boolean);
+    const cur = ids.map((id) => Math.round((Number((S.devices[id] || { caps: {} }).caps.volume_set) || 0) * 100));
+    const avg = cur.reduce((t, v) => t + v, 0) / (cur.length || 1);
+    const target = Number(el.value);
+    // verhoudingen behouden; bij 0 of vanaf 0 gewoon gelijk zetten
+    return ids.map((id, i) => ({ id, value: avg > 0 && target > 0 ? Math.max(0, Math.min(100, Math.round(cur[i] * (target / avg)))) : target }));
+  };
+  document.addEventListener('input', (ev) => {
+    const el = ev.target;
+    if (!el.matches('input[data-gvol]')) return;
+    ui.sliding = true;
+    el.style.setProperty('--v', `${el.value}%`);
+    const l = document.getElementById('gvol-val'); if (l) l.textContent = el.value;
+    for (const t of groupTargets(el)) {
+      const s = document.querySelector(`input[data-vol="${CSS.escape(t.id)}"]`);
+      if (s) { s.value = t.value; s.style.setProperty('--v', `${t.value}%`); }
+      const v = document.getElementById(`vol-${t.id}`); if (v) v.textContent = t.value;
+    }
+  });
+  document.addEventListener('change', async (ev) => {
+    const el = ev.target;
+    if (!el.matches('input[data-gvol]')) return;
+    ui.sliding = false;
+    const targets = groupTargets(el);
+    for (const t of targets) { const d = S.devices[t.id]; if (d) d.caps.volume_set = t.value / 100; }
+    try { await Promise.all(targets.map((t) => setCap(t.id, 'volume_set', t.value / 100))); } catch (e) { toast(e.message); }
+    schedule();
   });
   document.addEventListener('change', async (ev) => {
     const el = ev.target;
