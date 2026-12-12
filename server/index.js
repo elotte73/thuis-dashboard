@@ -121,6 +121,9 @@ const calendars = MOCK && process.env.CAL_MOCK === '1'
   ? new (require('./mock').MockCalendars)(family)
   : new Calendars({ dataDir: DATA_DIR, family });
 const zonneplan = new Zonneplan({ dataDir: DATA_DIR }); // testen kan met ZONNEPLAN_API naar een nagebootste server
+const { SocialSchools } = require('./socialschools');
+const school = new SocialSchools({ dataDir: DATA_DIR }); // testen kan met SS_LOGIN / SS_API naar een nagebootste server
+if (process.env.SCHOOL !== '0') school.start();
 // Prijzen bijhouden: de koppeling bepaalt zelf of er iets opgehaald moet worden (zuinig met verzoeken)
 setInterval(() => { if (zonneplan.needsPriceRefresh()) zonneplan.refreshPrices().catch(() => {}); }, 5 * 60000);
 setTimeout(() => { if (zonneplan.connected) zonneplan.refreshPrices().catch(() => {}); }, 3000);
@@ -819,6 +822,17 @@ app.get('/api/spotify/detail/:kind/:id', wrap(async (req, res) => res.json(await
 
 // ---------- Gezin ----------
 const pinOf = (req) => req.get('x-pin-token') || '';
+
+// Social Schools: berichten van school (zie server/socialschools.js)
+app.get('/api/school', (req, res) => res.json(school.status()));
+app.post('/api/school/login', wrap(async (req, res) => {
+  family.requirePin(pinOf(req));
+  try { res.json(await school.login(req.body && req.body.username, req.body && req.body.password)); } catch (e) { e.status = e.status || 400; throw e; }
+  broadcast({ type: 'school' });
+}));
+app.post('/api/school/logout', wrap(async (req, res) => { family.requirePin(pinOf(req)); school.logout(); res.json({ ok: true }); broadcast({ type: 'school' }); }));
+app.post('/api/school/refresh', wrap(async (req, res) => { await school.refresh(); res.json(school.status()); }));
+app.post('/api/school/seen', wrap(async (req, res) => { school.markSeen(req.body && req.body.id, req.body && req.body.all); res.json({ ok: true }); }));
 const famState = (date) => ({ ...family.snapshot(date, { keyUploaded: calendars.keyUploaded() }), pending: family.pending(), serviceEmail: calendars.serviceEmail() });
 app.get('/api/family', (req, res) => res.json(famState(req.query.date)));
 app.post('/api/pin/verify', wrap(async (req, res) => res.json({ token: family.verifyPin((req.body || {}).pin) })));

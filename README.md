@@ -120,3 +120,13 @@ Energie → Energiekosten → **Zonneplan koppelen**: vul het e-mailadres van je
 - Prijzen: elk uur, rond 13–17 uur vaker (prijzen voor morgen). Een prijs telt alleen als er een prijspunt is dat *nu* bevat en de gegevens niet ouder zijn dan 75 minuten (`reliable` in `/api/zonneplan`). Alleen daarop sturen.
 - Kosten: afgerekende dagen rechtstreeks van Zonneplan (lopen ~1 dag achter), daarna live uit de P1-meter × Zonneplan-uurprijs. Uren met een onmogelijke meterwaarde worden overgeslagen.
 - Controle: `/api/zonneplan/debug` toont status, aantal verzoeken in 24 uur en wat er binnenkomt.
+
+## Social Schools (v3.15)
+
+Tegel **School** op het Gezin-tabblad met de berichten van school.
+
+- Social Schools heeft geen openbare API. Het dashboard logt in zoals de website (login.socialschools.eu, OpenID Connect met PKCE) en leest daarna de berichten bij api.socialschools.eu. Alleen lezen.
+- Inloggen in de tegel met **e-mailadres en wachtwoord** van Social Schools (Google/Microsoft/Apple-login werkt niet). Gegevens en sessie staan alleen in `/data/socialschools.json` (rechten 600), nooit in git. Met een pincode op Gezin is die nodig om te koppelen of te ontkoppelen.
+- Elke 15 minuten nieuwe berichten. Verlopen sleutels worden eerst stil vernieuwd met de inlogsessie, anders opnieuw inloggen.
+- De **agenda** van school komt via de knop *Abonneren* in de Social Schools-agenda (webcal-link) bij Gezin → tandwiel → Extra agenda's.
+- Testen zonder Social Schools: `SS_LOGIN` en `SS_API` naar een nagebootste server laten wijzen; `SCHOOL=0` zet het automatisch ophalen uit.

@@ -64,7 +64,7 @@
       else if (msg.type === 'device') { if (S.devices[msg.device.id]) Object.assign(S.devices[msg.device.id], msg.device); }
       else if (msg.type === 'status') { S.status = msg.status; S.error = msg.error; }
       else if (msg.type === 'settings') S.settings = msg.settings;
-      else if (msg.type === 'family' || msg.type === 'agenda') { if (msg.type === 'family') loadScoresSoon(); if (window.Gezin) window.Gezin.onMessage(msg); return; }
+      else if (msg.type === 'family' || msg.type === 'agenda' || msg.type === 'school') { if (msg.type === 'family') loadScoresSoon(); if (window.Gezin) window.Gezin.onMessage(msg); return; }
       else if (msg.type === 'sonos') { S.sonos = msg.sonos; ui.sonosRx = Date.now(); }
       else if (msg.type === 'spotify') { S.spotify = msg.spotify; if (!msg.spotify.connected) { SP.mine = null; SP.results = null; } }
       schedule();

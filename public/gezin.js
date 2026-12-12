@@ -7,7 +7,7 @@
 
   const G = {
     fam: null, agenda: [], agendaErrors: [], view: 'home', person: 'erik', who: 'all', part: null, listId: null,
-    profileView: 'week', modal: null, form: {}, check: null, win: '', lastHtml: '', lastModal: '', busy: false,
+    profileView: 'week', school: null, post: null, modal: null, form: {}, check: null, win: '', lastHtml: '', lastModal: '', busy: false,
   };
   let pinToken = null;
   try { pinToken = sessionStorage.getItem('td-pin'); } catch (e) { /* geen opslag */ }
@@ -79,6 +79,7 @@
         api('GET', `/api/agenda?from=${t}&to=${addDays(t, 13)}`).catch((e) => ({ events: [], errors: [e.message] })),
       ]);
       G.fam = fam;
+      try { G.school = await api('GET', '/api/school'); } catch (e) { /* geen school */ }
       G.agenda = ag.events || [];
       G.agendaErrors = ag.errors || [];
       if (!G.listId && fam.lists[0]) G.listId = fam.lists[0].id;
@@ -233,7 +234,65 @@
     </section>`;
   }
 
-  // ---------- scorebord: punten van iedereen in één oogopslag ----------
+  // ---------- School (Social Schools): berichten van de juf/meester ----------
+  const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  const ago = (iso) => {
+    const t = Date.parse(iso); if (!t) return '';
+    const d = dateOf(iso); const today = todayStr();
+    if (d === today) return `vandaag ${timeOf(iso)}`;
+    if (d === addDays(today, -1)) return `gisteren ${timeOf(iso)}`;
+    return new Date(t).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: TZ });
+  };
+  const ssIsNew = (sc, id) => id > (sc.lastSeen || 0) && !(sc.read || []).includes(id);
+  function schoolCard(span) {
+    const sc = G.school;
+    if (!sc) return '';
+    if (!sc.connected) {
+      return `<section class="card ${span} ss-card">
+        <div class="card-head"><h2>School</h2><span>Social Schools</span></div>
+        ${sc.needsLogin ? '<p class="gz-small" style="color:#DC2626;margin:0">Inloggen lukte niet meer (wachtwoord gewijzigd?). Log opnieuw in.</p>' : ''}
+        <p class="muted gz-small" style="margin:0">Log één keer in met het e-mailadres en wachtwoord van Social Schools. Dit wordt alleen op de NAS bewaard. Inloggen met Google/Microsoft/Apple werkt hier niet.</p>
+        <form class="ss-login" data-gzform="ss-login">
+          <input id="ss-user" class="field" type="email" placeholder="E-mailadres" autocomplete="username" value="${esc(G.form.ssUser || '')}">
+          <input id="ss-pass" class="field" type="password" placeholder="Wachtwoord" autocomplete="current-password">
+          <button type="submit" class="btn primary" ${G.busy ? 'disabled' : ''}>${G.busy ? 'Bezig…' : 'Koppelen'}</button>
+        </form>
+        ${G.ssError ? `<p class="gz-small" style="color:#DC2626;margin:0">${esc(G.ssError)}</p>` : ''}
+      </section>`;
+    }
+    const posts = sc.posts || [];
+    const unread = posts.filter((p) => ssIsNew(sc, p.id)).length;
+    const rows = posts.slice(0, 6).map((p) => {
+      const isNew = ssIsNew(sc, p.id);
+      const imgs = p.media.filter((m) => m.type === 'image' && m.thumb).slice(0, 3);
+      const files = p.media.filter((m) => m.type !== 'image').length;
+      return `<button type="button" class="ss-post ${isNew ? 'new' : ''}" data-gz="ss-open" data-id="${p.id}">
+        <div class="ss-top">${p.groups.map((g) => `<span class="ss-grp" style="--g:${esc(g.color || '#6B7280')}">${esc(g.name)}</span>`).join('')}${p.urgent ? '<span class="ss-urgent">Belangrijk</span>' : ''}${isNew ? '<span class="ss-new">Nieuw</span>' : ''}<span class="ss-when">${esc(ago(p.date))}</span></div>
+        <div class="ss-main"><div class="ss-txt"><b>${esc(p.title || '(zonder titel)')}</b><small>${esc(p.author)}</small><p>${esc(p.body.slice(0, 260))}</p></div>
+        ${imgs.length ? `<div class="ss-imgs">${imgs.map((m) => `<img src="${esc(m.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join('')}</div>` : ''}</div>
+        ${files ? `<small class="muted">${files} bijlage${files > 1 ? 'n' : ''}</small>` : ''}
+      </button>`;
+    }).join('');
+    return `<section class="card ${span} ss-card">
+      <div class="card-head"><h2>School ${unread ? `<span class="ss-count">${unread}</span>` : ''}</h2>
+        <div class="ss-actions">${unread ? '<button type="button" class="linkbtn" data-gz="ss-seen-all">Alles gelezen</button>' : ''}<span>${esc(sc.school || 'Social Schools')}</span></div></div>
+      ${sc.error ? `<p class="gz-small" style="color:#DC2626;margin:0">${esc(sc.error)}</p>` : ''}
+      <div class="ss-list">${rows || '<p class="muted">Nog geen berichten opgehaald.</p>'}</div>
+      <div class="ss-foot muted gz-small"><span>${sc.fetchedAt ? `Bijgewerkt ${timeOf(new Date(sc.fetchedAt).toISOString())}` : 'Wordt opgehaald…'}</span>
+        <span><button type="button" class="linkbtn" data-gz="ss-refresh">Verversen</button> · <button type="button" class="linkbtn" data-gz="ss-logout">Ontkoppelen</button></span></div>
+    </section>`;
+  }
+  function postBody() {
+    const p = ((G.school && G.school.posts) || []).find((x) => x.id === G.post);
+    if (!p) return head('Bericht', '');
+    const imgs = p.media.filter((m) => m.type === 'image');
+    const files = p.media.filter((m) => m.type !== 'image');
+    return `${head(p.title || 'Bericht', `${esc(p.author)} · ${esc(p.groups.map((g) => g.name).join(', '))} · ${esc(ago(p.date))}`)}
+      <div class="ss-body">${linkify(p.body)}</div>
+      ${imgs.length ? `<div class="ss-gallery">${imgs.map((m) => `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer"><img src="${esc(m.thumb || m.url)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
+      ${files.length ? `<div class="ss-files">${files.map((m) => `<a class="btn" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.name || 'Bijlage')}</a>`).join('')}</div>` : ''}`;
+  }
+
   function homePage() {
     const d = new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
     return `${topRow('Gezin', d.charAt(0).toUpperCase() + d.slice(1))}
@@ -243,6 +302,7 @@
       ${routineCard('s3')}
       ${menuCard('s8')}
       ${listsCard('s4')}
+      ${schoolCard('s12')}
     </div>`;
   }
 
@@ -370,6 +430,7 @@
     if (G.modal === 'new') return newBody();
     if (G.modal === 'settings') return settingsBody();
     if (G.modal === 'menu') return menuBody();
+    if (G.modal === 'post') return postBody();
     return '';
   }
 
@@ -649,6 +710,21 @@
         else if (k === 'OK') { await submitPin(); return; }
         else if (G.form.pin.length < 8) G.form.pin += k;
         renderModal();
+      } else if (a === 'ss-open') {
+        G.post = Number(id); G.modal = 'post'; renderModal();
+        const sc = G.school;
+        if (sc && ssIsNew(sc, G.post)) { sc.read = [...(sc.read || []), G.post]; render(); api('POST', '/api/school/seen', { id: G.post }).catch(() => {}); }
+      } else if (a === 'ss-seen-all') {
+        const top = Math.max(0, ...((G.school && G.school.posts) || []).map((x) => x.id));
+        if (G.school) { G.school.lastSeen = top; G.school.read = []; } render();
+        await api('POST', '/api/school/seen', { all: true });
+      } else if (a === 'ss-refresh') {
+        G.school = await api('POST', '/api/school/refresh'); render();
+      } else if (a === 'ss-logout') {
+        if (!G.ssConfirm) { G.ssConfirm = true; toast('Klik nog een keer op Ontkoppelen om Social Schools los te koppelen'); setTimeout(() => { G.ssConfirm = false; }, 5000); return; }
+        G.ssConfirm = false;
+        await api('POST', '/api/school/logout', null, { pin: true });
+        G.school = await api('GET', '/api/school'); render();
       } else if (a === 'close' || a === 'close-bg') {
         if (a === 'close-bg' && el !== G.lastTarget) return;
         if (G.modal === 'pin' && pinResolve) { pinResolve.reject(new Error('Geannuleerd')); pinResolve = null; }
@@ -712,6 +788,17 @@
     if (!form) return;
     ev.preventDefault();
     const kind = form.dataset.gzform;
+    if (kind === 'ss-login') {
+      const user = document.getElementById('ss-user').value.trim();
+      const pass = document.getElementById('ss-pass').value;
+      G.form.ssUser = user; G.ssError = '';
+      if (!user || !pass) { G.ssError = 'Vul je e-mailadres en wachtwoord in'; render(); return; }
+      G.busy = true; render();
+      try { G.school = await api('POST', '/api/school/login', { username: user, password: pass }, { pin: true }); G.form.ssUser = ''; }
+      catch (e) { if (e.message !== 'Geannuleerd') G.ssError = e.message; }
+      G.busy = false; render();
+      return;
+    }
     const input = form.querySelector('input');
     const v = input.value.trim();
     if (!v) return;
@@ -748,7 +835,7 @@
 
   window.Gezin = {
     show() { if (!G.fam) load(); else render(); },
-    onMessage(msg) { if (msg.type === 'family' || msg.type === 'agenda') refreshSoon(); },
+    onMessage(msg) { if (msg.type === 'family' || msg.type === 'agenda' || msg.type === 'school') refreshSoon(); },
   };
   // Het tabblad kan al open staan voordat dit script geladen is (bijvoorbeeld via #gezin)
   if ($('#tab-gezin') && !$('#tab-gezin').hidden) load();
