@@ -217,6 +217,12 @@ class MockSpotify {
     const it = (kind, i) => ({ kind, id: `${kind[0]}${i}aaaaaaaaaa`, uri: `spotify:${kind}:${kind[0]}${i}aaaaaaaaaa`, name: `${q} ${kind} ${i + 1}`, sub: kind === 'artist' ? 'Artiest' : 'Testartiest · 2024', image: null, url: 'https://open.spotify.com' });
     return { tracks: [0, 1, 2, 3, 4].map(t), albums: [0, 1, 2, 3].map((i) => it('album', i)), artists: [0, 1, 2].map((i) => it('artist', i)), playlists: [0, 1, 2, 3].map((i) => it('playlist', i)) };
   }
+  async searchType(q, type, offset = 0) {
+    const off = Number(offset) || 0; const total = 120;
+    const kind = { tracks: 'track', albums: 'album', artists: 'artist', playlists: 'playlist' }[type];
+    const items = Array.from({ length: Math.min(50, total - off) }, (_, k) => { const i = off + k; return { kind, id: `${kind[0]}${i}xxxxxxxxxx`, uri: `spotify:${kind}:${kind[0]}${i}xxxxxxxxxx`, name: `${q} ${kind} ${i + 1}`, sub: kind === 'track' ? 'Testartiest' : 'Testartiest · 2024', album: 'Testalbum', duration: 200, image: null }; });
+    return { items, total, next: off + items.length < total ? off + items.length : null };
+  }
   async myPlaylists() {
     return { playlists: ['Zondagochtend', 'Feestje', 'Klussen', 'Kinderliedjes', 'Rustig'].map((n, i) => ({ kind: 'playlist', id: `p${i}bbbbbbbbbb`, uri: `spotify:playlist:p${i}bbbbbbbbbb`, name: n, sub: 'Van Erik', image: null, url: 'https://open.spotify.com' })) };
   }

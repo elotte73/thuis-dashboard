@@ -731,6 +731,7 @@ app.post('/api/spotify/disconnect', wrap(async (req, res) => {
   res.json(spotify.status());
 }));
 app.get('/api/spotify/search', wrap(async (req, res) => res.json(await spotify.search(req.query.q))));
+app.get('/api/spotify/search/:type', wrap(async (req, res) => res.json(await spotify.searchType(req.query.q, req.params.type, req.query.offset))));
 app.get('/api/spotify/playlists', wrap(async (req, res) => res.json(await spotify.myPlaylists())));
 app.get('/api/spotify/detail/:kind/:id', wrap(async (req, res) => res.json(await spotify.detail(req.params.kind, req.params.id))));
 

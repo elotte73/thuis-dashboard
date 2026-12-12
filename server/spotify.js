@@ -240,6 +240,30 @@ class SpotifyClient {
     };
   }
 
+  // Eén soort resultaten verder doorbladeren (voor "Alles tonen"): tot 50 per keer, met offset
+  async searchType(q, type, offset = 0) {
+    const query = String(q || '').trim().slice(0, 100);
+    const kinds = { tracks: 'track', albums: 'album', artists: 'artist', playlists: 'playlist' };
+    const t = kinds[type];
+    if (!query || !t) return { items: [], total: 0, next: null };
+    const off = Math.max(0, Math.min(950, Math.floor(Number(offset) || 0)));
+    const run = async (limit, market) => {
+      const params = new URLSearchParams({ q: query, type: t, limit: String(limit), offset: String(off) });
+      if (market) params.set('market', 'from_token');
+      return this.get(`/search?${params}`, { cacheMs: 5 * 60000 });
+    };
+    let r;
+    try { r = await run(50, true); } catch (err) {
+      if (err.status === 403) r = await run(50, false);
+      else if (err.status === 400) r = await run(10, true); // sommige app-modi staan maar 10 per keer toe
+      else throw err;
+    }
+    const page = r[type] || {};
+    const items = (page.items || []).map((x) => (type === 'tracks' ? SpotifyClient.track(x) : SpotifyClient.item(x))).filter(Boolean);
+    const got = off + (page.items || []).length;
+    return { items, total: page.total || got, next: page.next && got < 1000 ? got : null };
+  }
+
   async myPlaylists() {
     const r = await this.get('/me/playlists?limit=50', { cacheMs: 2 * 60000 });
     return { playlists: (r.items || []).map(SpotifyClient.item).filter(Boolean) };

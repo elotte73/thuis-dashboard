@@ -1059,11 +1059,26 @@
     if (!r) return '';
     const none = !r.tracks.length && !r.albums.length && !r.artists.length && !r.playlists.length;
     if (none) return `<p class="muted">Niets gevonden voor "${esc(ui.q)}".</p>`;
+    if (ui.spMore) return spMoreView();
+    const head = (type, label) => `<div class="sec-row"><h3 class="sec">${label}</h3><button type="button" class="linkbtn" data-act="sp-more" data-type="${type}">Alles tonen ›</button></div>`;
     return `
-      ${r.tracks.length ? `<h3 class="sec">Nummers</h3>${trackRows(r.tracks.slice(0, 6))}` : ''}
-      ${r.artists.length ? `<h3 class="sec">Artiesten</h3><div class="src-grid">${r.artists.map(tile).join('')}</div>` : ''}
-      ${r.albums.length ? `<h3 class="sec">Albums</h3><div class="src-grid">${r.albums.map(tile).join('')}</div>` : ''}
-      ${r.playlists.length ? `<h3 class="sec">Playlists</h3><div class="src-grid">${r.playlists.map(tile).join('')}</div>` : ''}`;
+      ${r.tracks.length ? `${head('tracks', 'Nummers')}${trackRows(r.tracks.slice(0, 6))}` : ''}
+      ${r.artists.length ? `${head('artists', 'Artiesten')}<div class="src-grid">${r.artists.map(tile).join('')}</div>` : ''}
+      ${r.albums.length ? `${head('albums', 'Albums')}<div class="src-grid">${r.albums.map(tile).join('')}</div>` : ''}
+      ${r.playlists.length ? `${head('playlists', 'Playlists')}<div class="src-grid">${r.playlists.map(tile).join('')}</div>` : ''}`;
+  }
+
+  // "Alles tonen": één soort resultaten, steeds 50 erbij met "Meer laden"
+  function spMoreView() {
+    const m = SP.more || {};
+    const label = { tracks: 'Nummers', artists: 'Artiesten', albums: 'Albums', playlists: 'Playlists' }[ui.spMore];
+    const back = `<button type="button" class="btn sm back" data-act="sp-more-back">${ICON_BACK} Alle resultaten</button>`;
+    const items = m.items || [];
+    const list = ui.spMore === 'tracks' ? trackRows(items) : `<div class="src-grid">${items.map(tile).join('')}</div>`;
+    return `${back}<div class="sec-row"><h3 class="sec">${label} voor "${esc(ui.q)}"</h3><span class="muted">${items.length}${m.total ? ` van ${m.total}` : ''}</span></div>
+      ${m.error ? `<p class="err">${esc(m.error)}</p>` : ''}
+      ${items.length ? list : (m.loading ? '<p class="muted">Laden…</p>' : '<p class="muted">Niets gevonden.</p>')}
+      ${m.next != null ? `<div class="more-row"><button type="button" class="btn" data-act="sp-more-next">${m.loading ? 'Laden…' : 'Meer laden'}</button></div>` : ''}`;
   }
 
   const refOf = (it) => (M.refs && it ? M.refs[String(it.name || '').trim().toLowerCase()] : null);
@@ -1110,8 +1125,25 @@
     try { SP.mine = (await api('GET', '/api/spotify/playlists')).playlists; SP.error = null; } catch (e) { SP.error = e.message; } finally { SP.loadingMine = false; schedule(); }
   }
 
+  async function loadMore(reset) {
+    const type = ui.spMore; const q = ui.q.trim();
+    if (!type || !q) return;
+    if (reset) SP.more = { type, q, items: [], next: 0, total: 0 };
+    const m = SP.more;
+    if (m.loading || m.next == null) return;
+    m.loading = true; m.error = null; schedule();
+    try {
+      const r = await api('GET', `/api/spotify/search/${type}?q=${encodeURIComponent(q)}&offset=${m.next}`);
+      if (SP.more !== m) return;
+      const seen = new Set(m.items.map((x) => x.id));
+      m.items = m.items.concat(r.items.filter((x) => !seen.has(x.id)));
+      m.total = r.total; m.next = r.next;
+    } catch (e) { m.error = e.message; } finally { m.loading = false; schedule(); }
+  }
+
   let searchSeq = 0;
   async function runSearch() {
+    ui.spMore = null; SP.more = null;
     const q = ui.q.trim();
     if (!q) { SP.results = null; schedule(); return; }
     const seq = ++searchSeq;
@@ -1158,6 +1190,12 @@
       openDetail(el.dataset.kind, el.dataset.id);
     } else if (act === 'sp-back') {
       ui.detail = null; ui.favOpen = null; SP.detail = null; render();
+    } else if (act === 'sp-more') {
+      ui.spMore = el.dataset.type; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); loadMore(true);
+    } else if (act === 'sp-more-back') {
+      ui.spMore = null; SP.more = null; render();
+    } else if (act === 'sp-more-next') {
+      loadMore(false);
     } else if (act === 'fav-open') {
       const list = el.dataset.kind === 'favorite' ? M.favorites : M.playlists;
       const it = (list || []).find((x) => x.id === el.dataset.item);
@@ -1250,7 +1288,7 @@
       } finally {
         el.classList.remove('busy');
       }
-    } else if (['sp-auth', 'sp-finish', 'sp-disconnect', 'sp-open', 'sp-back', 'fav-open'].includes(act)) {
+    } else if (['sp-auth', 'sp-finish', 'sp-disconnect', 'sp-open', 'sp-back', 'fav-open', 'sp-more', 'sp-more-back', 'sp-more-next'].includes(act)) {
       await spotifyAction(act, el);
     } else if (act === 'sp-source') {
       const sel = selectedSpeaker();

@@ -623,3 +623,7 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 
 .src-art.det-art, .src-art.det-art > span, .src-art.det-art .art-img { width: 160px; height: 160px; line-height: 160px; }
 @media (max-width: 720px) { .src-art.det-art, .src-art.det-art > span, .src-art.det-art .art-img { width: 140px; height: 140px; line-height: 140px; } }
+
+.sec-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.sec-row .linkbtn { font-size: 13px; font-weight: 600; }
+.more-row { display: flex; justify-content: center; margin: 6px 0 14px; }
