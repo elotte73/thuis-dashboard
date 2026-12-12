@@ -240,28 +240,46 @@ class SpotifyClient {
     };
   }
 
-  // Eén soort resultaten verder doorbladeren (voor "Alles tonen"): tot 50 per keer, met offset
+  // Eén soort resultaten verder doorbladeren (voor "Alles tonen"): ~50 per keer, met offset.
+  // Sommige Spotify-apps (ontwikkelmodus) staan maar 10 per verzoek toe; dan halen we 5 pagina's van 10
+  // en onthouden we dat, zodat er geen mislukte verzoeken bij komen.
   async searchType(q, type, offset = 0) {
     const query = String(q || '').trim().slice(0, 100);
     const kinds = { tracks: 'track', albums: 'album', artists: 'artist', playlists: 'playlist' };
     const t = kinds[type];
     if (!query || !t) return { items: [], total: 0, next: null };
-    const off = Math.max(0, Math.min(950, Math.floor(Number(offset) || 0)));
-    const run = async (limit, market) => {
-      const params = new URLSearchParams({ q: query, type: t, limit: String(limit), offset: String(off) });
-      if (market) params.set('market', 'from_token');
-      return this.get(`/search?${params}`, { cacheMs: 5 * 60000 });
+    let off = Math.max(0, Math.min(990, Math.floor(Number(offset) || 0)));
+    const page = async (limit, at) => {
+      const params = new URLSearchParams({ q: query, type: t, limit: String(limit), offset: String(at), market: 'from_token' });
+      try {
+        return (await this.get(`/search?${params}`, { cacheMs: 5 * 60000 }))[type] || {};
+      } catch (err) {
+        if (err.status !== 403) throw err;
+        params.delete('market');
+        return (await this.get(`/search?${params}`, { cacheMs: 5 * 60000 }))[type] || {};
+      }
     };
-    let r;
-    try { r = await run(50, true); } catch (err) {
-      if (err.status === 403) r = await run(50, false);
-      else if (err.status === 400) r = await run(10, true); // sommige app-modi staan maar 10 per keer toe
-      else throw err;
+    const isLimitErr = (err) => /limit/i.test(String(err && err.message));
+    const conv = (x) => (type === 'tracks' ? SpotifyClient.track(x) : SpotifyClient.item(x));
+    let raw = []; let total = 0; let more = true;
+    if (this.searchLimit !== 10) {
+      try {
+        const p = await page(50, off);
+        raw = p.items || []; total = p.total || 0; more = !!p.next;
+      } catch (err) {
+        if (!isLimitErr(err)) throw err;
+        this.searchLimit = 10;
+      }
     }
-    const page = r[type] || {};
-    const items = (page.items || []).map((x) => (type === 'tracks' ? SpotifyClient.track(x) : SpotifyClient.item(x))).filter(Boolean);
-    const got = off + (page.items || []).length;
-    return { items, total: page.total || got, next: page.next && got < 1000 ? got : null };
+    if (this.searchLimit === 10) {
+      for (let i = 0; i < 5 && more; i++) {
+        const p = await page(10, off + raw.length);
+        const items = p.items || [];
+        raw = raw.concat(items); total = p.total || total; more = !!p.next && items.length > 0;
+      }
+    }
+    const got = off + raw.length;
+    return { items: raw.map(conv).filter(Boolean), total: total || got, next: more && got < 1000 ? got : null };
   }
 
   async myPlaylists() {
