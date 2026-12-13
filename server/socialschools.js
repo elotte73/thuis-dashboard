@@ -241,7 +241,7 @@ class SocialSchools {
   async refresh() {
     if (!this.configured) return;
     try {
-      const j = await this.api('/api/v1/communityposts?offset=0&limit=20&filterType=0');
+      const j = await this.api('/api/v1/communityposts?offset=0&limit=5&filterType=0');
       const list = (j.values || []).map(SocialSchools.parsePost);
       this.posts = { list, fetchedAt: Date.now(), error: null, total: j.totalCount ?? null };
       if (this.state.lastSeen == null && list.length) { this.state.lastSeen = list[0].id; this.save(); }

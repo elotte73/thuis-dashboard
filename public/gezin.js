@@ -260,9 +260,9 @@
         ${G.ssError ? `<p class="gz-small" style="color:#DC2626;margin:0">${esc(G.ssError)}</p>` : ''}
       </section>`;
     }
-    const posts = sc.posts || [];
+    const posts = (sc.posts || []).slice(0, 2); // alleen de laatste twee zijn nog relevant
     const unread = posts.filter((p) => ssIsNew(sc, p.id)).length;
-    const rows = posts.slice(0, 6).map((p) => {
+    const rows = posts.map((p) => {
       const isNew = ssIsNew(sc, p.id);
       const imgs = p.media.filter((m) => m.type === 'image' && m.thumb).slice(0, 3);
       const files = p.media.filter((m) => m.type !== 'image').length;
@@ -715,7 +715,7 @@
         const sc = G.school;
         if (sc && ssIsNew(sc, G.post)) { sc.read = [...(sc.read || []), G.post]; render(); api('POST', '/api/school/seen', { id: G.post }).catch(() => {}); }
       } else if (a === 'ss-seen-all') {
-        const top = Math.max(0, ...((G.school && G.school.posts) || []).map((x) => x.id));
+        const top = Math.max(0, ...((G.school && G.school.posts) || []).slice(0, 2).map((x) => x.id));
         if (G.school) { G.school.lastSeen = top; G.school.read = []; } render();
         await api('POST', '/api/school/seen', { all: true });
       } else if (a === 'ss-refresh') {
