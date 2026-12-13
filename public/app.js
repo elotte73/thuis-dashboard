@@ -886,6 +886,13 @@
   function selectedSpeaker() {
     const list = speakers();
     let d = list.find((x) => x.id === ui.speaker);
+    // Speelt de gekozen speaker niet, maar een andere wel (bijv. gestart vanuit de Sonos-app)? Laat dan die zien.
+    // Behalve vlak nadat je zelf een speaker hebt gekozen of er iets op hebt gestart: dan blijft jouw keuze staan.
+    const recent = ui.speakerAt && Date.now() - ui.speakerAt < 3 * 60000;
+    if (d && !recent && !np(d).playing) {
+      const other = list.find((x) => np(x).playing);
+      if (other) d = other;
+    }
     if (!d) d = list.find((x) => np(x).playing) || list[0] || null;
     return d;
   }
@@ -1347,8 +1354,12 @@
   async function musicAction(act, el) {
     const id = el.dataset.id;
     const d = id ? S.devices[id] : null;
+    if (act.startsWith('sp-') && act !== 'sp-select') {
+      // Je bedient de gekozen speaker: niet ineens naar een andere springen
+      const cur = selectedSpeaker(); if (cur) { ui.speaker = cur.id; ui.speakerAt = Date.now(); }
+    }
     if (act === 'sp-select') {
-      ui.speaker = id;
+      ui.speaker = id; ui.speakerAt = Date.now();
       try { localStorage.setItem('td-speaker', id); } catch (e) { /* geen opslag */ }
       render();
     } else if (act === 'sp-play') {
