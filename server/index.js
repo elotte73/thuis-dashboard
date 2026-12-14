@@ -292,21 +292,8 @@ function smartReview(daysBack = 7) {
     const g = (r, id, c) => { const v = ((r.d || {})[id] || {})[c]; return typeof v === 'number' ? v : null; };
     let prev = {}; let lastT = null;
     const D = { day, kwh: 0, cost: 0, dearKwh: 0, avoidable: 0, avgDay: ps.reduce((a, b) => a + b, 0) / ps.length, min: pMin, max: ps[ps.length - 1] };
-    let cur = null;
-    const close = () => {
-      if (cur && cur.min >= 8 && cur.kwh >= 0.15) {
-        const isEv = cur.evMin >= 15;
-        const avgP = cur.gridKwh > 0.01 ? cur.cost / cur.gridKwh : null;
-        // goedkoopste blok van dezelfde duur die dag (per kwartier)
-        const need = Math.max(1, Math.round(cur.min / 15));
-        let best = null;
-        for (let i = 0; i + need <= prices.length; i++) { const a = prices.slice(i, i + need).reduce((x, y) => x + y.p, 0) / need; if (best == null || a < best.a) best = { a, t: prices[i].t }; }
-        const e = { start: cur.t0, minutes: Math.round(cur.min), kwh: Math.round(cur.kwh * 100) / 100, gridKwh: Math.round(cur.gridKwh * 100) / 100, peak: Math.round(cur.peak), avgPrice: avgP != null ? Math.round(avgP * 1000) / 1000 : null, bestPrice: best ? Math.round(best.a * 1000) / 1000 : null, bestAt: best ? best.t : null };
-        e.saving = avgP != null && best ? Math.max(0, Math.round(cur.gridKwh * (avgP - best.a) * 100) / 100) : 0;
-        (isEv ? result.ev : result.events).push(e);
-      }
-      cur = null;
-    };
+    // 1) minutenreeks: huisverbruik (zonder accu-laden), netafname en prijs
+    const series = [];
     for (const line of txt.split('\n')) {
       if (!line) continue;
       let r; try { r = JSON.parse(line); } catch { continue; }
@@ -319,26 +306,65 @@ function smartReview(daysBack = 7) {
       if (!dt) continue;
       const p = priceAt(r.t);
       const imp = Math.max(0, grid) * dt / 60000;
-      // huisverbruik zonder het laden van de accu
-      const house = Math.max(0, grid + Math.max(0, sol) - bat);
       if (p != null) {
         D.kwh += imp; D.cost += imp * p;
         if (p >= p75 && p > p25 + 0.005) { D.dearKwh += imp; D.avoidable += imp * (p - p25); }
       }
-      if (house > 1800) {
-        if (!cur) cur = { t0: r.t, min: 0, kwh: 0, gridKwh: 0, cost: 0, peak: 0, evMin: 0, gap: 0 };
-        cur.min += dt; cur.kwh += house * dt / 60000; cur.gridKwh += imp; cur.cost += imp * (p || 0); cur.peak = Math.max(cur.peak, house); cur.gap = 0;
-        if (house > 4500) cur.evMin += dt;
-      } else if (cur) {
-        cur.gap += dt; if (cur.gap > 4) close();
+      series.push({ t: r.t, dt, house: Math.max(0, grid + Math.max(0, sol) - bat), imp, p });
+    }
+    // 2) sluipverbruik: het lage niveau 's nachts (02-06 uur), anders het laagste tiende van de dag
+    const hourOf = (t) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZN, hour: '2-digit', hourCycle: 'h23' }).format(new Date(t))) % 24;
+    const pct = (arr, f) => { const x = arr.slice().sort((a, b) => a - b); return x.length ? x[Math.floor(f * (x.length - 1))] : null; };
+    const night = series.filter((x) => { const h = hourOf(x.t); return h >= 2 && h < 6 && x.house < 4000; }).map((x) => x.house);
+    D.base = night.length >= 60 ? pct(night, 0.3) : pct(series.filter((x) => x.house < 4000).map((x) => x.house), 0.1);
+    const base = D.base || 0;
+    // 3) grote verbruikers: meer dan 1200 W boven het sluipverbruik (wasmachine, vaatwasser, droger, oven, auto),
+    //    minstens 5 minuten; pauzes tot 20 minuten horen bij dezelfde beurt
+    const segs = []; let cur = null;
+    for (const x of series) {
+      const extra = x.house - base;
+      if (extra > 1200) {
+        if (!cur) cur = { t0: x.t, min: 0, kwh: 0, extraKwh: 0, gridExtra: 0, cost: 0, peak: 0, evMin: 0, last: x.t, active: 0 };
+        cur.active += x.dt; cur.last = x.t;
+      }
+      if (cur) {
+        cur.min += x.dt; cur.kwh += x.house * x.dt / 60000;
+        const ex = Math.max(0, extra) * x.dt / 60000; cur.extraKwh += ex;
+        const ge = Math.min(ex, x.imp); cur.gridExtra += ge; cur.cost += ge * (x.p || 0);
+        cur.peak = Math.max(cur.peak, x.house); if (x.house > 4500) cur.evMin += x.dt;
+        if (x.t - cur.last > 20 * 60000) { cur.min -= (x.t - cur.last) / 60000; segs.push(cur); cur = null; }
       }
     }
-    close();
+    if (cur) segs.push(cur);
+    for (const sg of segs) {
+      if (sg.active < 5 || sg.extraKwh < 0.25) continue;
+      const isEv = sg.evMin >= 15;
+      const minutes = Math.max(1, Math.round((sg.last - sg.t0) / 60000) + 1);
+      const avgP = sg.gridExtra > 0.01 ? sg.cost / sg.gridExtra : null;
+      const need = Math.max(1, Math.round(minutes / 15));
+      let best = null;
+      for (let i = 0; i + need <= prices.length; i++) { const av = prices.slice(i, i + need).reduce((x, y) => x + y.p, 0) / need; if (best == null || av < best.a) best = { a: av, t: prices[i].t }; }
+      const e = {
+        start: sg.t0, minutes, kwh: Math.round(sg.extraKwh * 100) / 100, gridKwh: Math.round(sg.gridExtra * 100) / 100, peak: Math.round(sg.peak),
+        avgPrice: avgP != null ? Math.round(avgP * 1000) / 1000 : null, bestPrice: best ? Math.round(best.a * 1000) / 1000 : null, bestAt: best ? best.t : null,
+      };
+      e.cost = Math.round(sg.cost * 100) / 100;
+      // ruwe herkenning op het patroon: lang achter elkaar zwaar = droger/oven, kort zwaar (verwarmen water) = was- of vaatwasser
+      const hm = hourOf(sg.t0) + Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZN, minute: '2-digit' }).format(new Date(sg.t0))) / 60;
+      // rond etenstijd of met een hoge korte piek (inductie/oven) is het vrijwel zeker koken: dat verschuif je niet
+      e.kind = isEv ? 'auto' : (hm >= 16.5 && hm <= 19.5) || sg.peak > 4500 ? 'koken' : sg.active >= 40 ? 'droger' : 'was';
+      if (e.kind === 'koken') e.saving = 0;
+      e.active = Math.round(sg.active);
+      e.saving = avgP != null && best ? Math.max(0, Math.round(sg.gridExtra * (avgP - best.a) * 100) / 100) : 0;
+      (isEv ? result.ev : result.events).push(e);
+    }
     const r2 = (x) => Math.round(x * 100) / 100;
-    result.days.push({ day, kwh: r2(D.kwh), cost: r2(D.cost), avgPaid: D.kwh > 0.1 ? Math.round((D.cost / D.kwh) * 1000) / 1000 : null, avgDay: Math.round(D.avgDay * 1000) / 1000, min: D.min, max: D.max, dearKwh: r2(D.dearKwh), avoidable: r2(D.avoidable) });
+    result.days.push({ day, base: D.base != null ? Math.round(D.base) : null, kwh: r2(D.kwh), cost: r2(D.cost), avgPaid: D.kwh > 0.1 ? Math.round((D.cost / D.kwh) * 1000) / 1000 : null, avgDay: Math.round(D.avgDay * 1000) / 1000, min: D.min, max: D.max, dearKwh: r2(D.dearKwh), avoidable: r2(D.avoidable) });
     result.totals.kwh += D.kwh; result.totals.cost += D.cost; result.totals.dearKwh += D.dearKwh; result.totals.avoidable += D.avoidable;
   }
   for (const k of Object.keys(result.totals)) result.totals[k] = Math.round(result.totals[k] * 100) / 100;
+  const bases = result.days.map((d) => d.base).filter((x) => x != null).sort((a, b) => a - b);
+  result.base = bases.length ? bases[Math.floor(bases.length / 2)] : null;
   result.totals.avgPaid = result.totals.kwh > 0.1 ? Math.round((result.totals.cost / result.totals.kwh) * 1000) / 1000 : null;
   result.events.sort((a, b) => b.start - a.start);
   result.ev.sort((a, b) => b.start - a.start);
