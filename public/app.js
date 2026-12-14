@@ -253,7 +253,7 @@
     if (!house3d && !houseLoading) {
       houseLoading = true;
       import('/house3d.js').then((m) => {
-        house3d = m.mountHouse(houseEl, { dark: document.documentElement.classList.contains('th-dark'), onPick: (f) => { ui.house = { floor: f || 'begane-grond' }; ui.lastOvHtml = ''; schedule(); } });
+        house3d = m.mountHouse(houseEl, { openRoof: true, dark: document.documentElement.classList.contains('th-dark'), onPick: (f) => { ui.house = { floor: f || 'begane-grond' }; ui.lastOvHtml = ''; schedule(); } });
         houseSig = ''; updateHouse3d();
       }).catch((e) => { console.warn('3D-woning niet beschikbaar', e); ui.houseFailed = true; ui.lastOvHtml = ''; schedule(); });
     } else updateHouse3d();

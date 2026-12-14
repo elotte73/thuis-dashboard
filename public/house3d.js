@@ -204,7 +204,7 @@ export function mountHouse(container, opts = {}) {
   const paper = drawPlanTexture(floors['begane-grond']);
   M.paper.map = paper;
   const sheet = new THREE.Mesh(new THREE.PlaneGeometry(8, 11), M.paper);
-  sheet.rotation.x = -Math.PI / 2; sheet.rotation.z = 0.22; sheet.position.set(20.5, 0.012, 9.5); sheet.receiveShadow = true; scene.add(sheet);
+  sheet.visible = !opts.noPaper; sheet.rotation.x = -Math.PI / 2; sheet.rotation.z = 0.22; sheet.position.set(20.5, 0.012, 9.5); sheet.receiveShadow = true; scene.add(sheet);
 
   // ---------- verdiepingen ----------
   const BASE = 0.1; // bovenkant kavel
@@ -279,27 +279,58 @@ export function mountHouse(container, opts = {}) {
   const box = (w, h, d, mat, x, yy, z, ry = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, yy + h / 2, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; return m; };
   const gy = levelY['begane-grond'] + SLAB; const fy = levelY.eerste + SLAB;
   const lbl = (fl, id) => floors[fl].rooms.find((r) => r.id === id);
-  // keuken: eiland + aanrecht langs de achtermuur
-  const kk = lbl('begane-grond', 'keuken').at;
-  gGround.add(box(2.0, 0.92, 0.9, M.counter, kk[0], gy, kk[1] - 0.3));
-  gGround.add(box(4.0, 0.92, 0.62, M.white, 2.3, gy, 0.6));
-  // woonkamer: bank, salontafel, tv-meubel
-  const wk = lbl('begane-grond', 'woonkamer').at;
-  gGround.add(box(2.4, 0.75, 0.95, M.sofa, wk[0] + 0.3, gy, wk[1] - 1.6));
-  gGround.add(box(1.0, 0.42, 0.7, M.darkWood, wk[0] + 0.2, gy, wk[1] - 0.1));
-  gGround.add(box(0.5, 0.55, 1.8, M.darkWood, 8.3, gy, wk[1]));
-  // eetkamer: tafel
-  const ek = lbl('begane-grond', 'eetkamer').at;
-  gGround.add(box(1.8, 0.75, 0.95, M.darkWood, ek[0], gy, ek[1]));
-  // bedden
-  for (const id of ['slk-voor', 'slk-achter']) {
-    const r = lbl('eerste', id); const [cx, cz] = centroid(r.poly);
-    gFirst.add(box(1.8, 0.5, 2.1, M.fabric, cx + 0.3, fy, cz));
-    gFirst.add(box(1.8, 0.9, 0.12, M.darkWood, cx + 0.3, fy, cz - 1.05));
-  }
-  // bad in de grote badkamer
+  const mat = (c, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const F = { cream: mat('#e9e3d8', 1), olive: mat('#4f5b3e', 0.9), black: mat('#1d1e20', 0.5), teak: mat('#9a5a2e', 0.6), chairs: mat('#66704f', 1), kitchen: mat('#ece5d6', 0.5), granite: mat('#141516', 0.25), navy: mat('#1d2a44', 0.9), bedGrey: mat('#5c5d61', 1), blanket: mat('#2b3550', 1), grey: mat('#a3a5a3', 0.8), green: mat('#3f6b3c', 1), pinball: mat('#f0a11c', 0.6), white: M.white };
+  // Begane grond (zie foto's): keuken achterin links, eetkamer midden, woonkamer voor rechts achter de erker
+  // keuken: aanrecht onder het raam langs de achtermuur, eiland met kookplaat en afzuigkap, hoge kast met ovens
+  gGround.add(box(3.9, 0.92, 0.62, F.kitchen, 2.35, gy, 0.6));
+  gGround.add(box(3.9, 0.04, 0.64, F.granite, 2.35, gy + 0.92, 0.6));
+  gGround.add(box(2.3, 0.92, 1.0, F.kitchen, 2.5, gy, 2.65));
+  gGround.add(box(2.4, 0.04, 1.08, F.granite, 2.5, gy + 0.92, 2.65));
+  gGround.add(box(1.1, 0.5, 0.7, F.kitchen, 2.5, gy + 2.3, 2.65)); // afzuigkap in het plafond
+  gGround.add(box(1.3, 2.25, 0.62, F.kitchen, 1.2, gy, 3.95));
+  gGround.add(box(0.6, 0.6, 0.64, F.black, 0.95, gy + 1.0, 3.95)); // ovens
+  // eetkamer: lange antraciet tafel, olijfgroene stoelen, hanglamp
+  gGround.add(box(1.05, 0.75, 2.3, F.black, 6.3, gy, 5.6));
+  for (const dz of [-0.75, 0, 0.75]) { gGround.add(box(0.45, 0.85, 0.45, F.chairs, 5.5, gy, 5.6 + dz)); gGround.add(box(0.45, 0.85, 0.45, F.chairs, 7.1, gy, 5.6 + dz)); }
+  { const pend = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshStandardMaterial({ color: '#8c8f94', metalness: 0.9, roughness: 0.2 })); pend.position.set(6.3, gy + 1.9, 5.6); gGround.add(pend); }
+  // dressoir (teak) tegen de binnenmuur bij de eetkamer
+  gGround.add(box(0.45, 0.75, 2.0, F.teak, 4.6, gy, 8.2));
+  // woonkamer: zwarte tv-/boekenwand tegen de binnenmuur, crème bank ervoor, groene haardkolom tegen de rechter buitenmuur
+  gGround.add(box(0.4, 2.3, 2.4, F.black, 3.65, gy, 10.9));
+  gGround.add(box(1.0, 0.72, 2.8, F.cream, 6.4, gy, 10.8));
+  gGround.add(box(1.8, 0.72, 0.95, F.cream, 5.8, gy, 12.0));
+  { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.4, 24), F.white); t.position.set(5.0, gy + 0.2, 10.8); t.castShadow = true; gGround.add(t); }
+  gGround.add(box(0.6, 2.6, 1.25, F.olive, 8.35, gy, 9.6));
+  gGround.add(box(0.05, 0.35, 0.9, F.black, 8.03, gy + 0.7, 9.6)); // sfeerhaard
+  for (const x of [5.3, 6.3, 7.0]) gGround.add(box(0.35, 0.9, 0.35, F.green, x, gy, 13.5)); // planten in de erker
+  // hal: stoel bij de voordeur
+  gGround.add(box(0.6, 0.8, 0.6, F.teak, 2.4, gy, 11.6));
+  // 1e verdieping
+  // ouderslaapkamer voor rechts: donkerblauwe muren (paneel), boxspring met Azteken-plaid, teak nachtkastjes
+  { const r = lbl('eerste', 'slk-voor'); const xs = r.poly.map((p) => p[0]); const zs = r.poly.map((p) => p[1]); const x0 = Math.min(...xs); const zc = (Math.min(...zs) + Math.max(...zs)) / 2;
+    gFirst.add(box(0.06, 2.6, Math.max(...zs) - Math.min(...zs) - 0.2, F.navy, x0 + 0.06, fy, zc));
+    gFirst.add(box(2.1, 0.55, 1.8, F.bedGrey, x0 + 1.2, fy, zc));
+    gFirst.add(box(1.7, 0.06, 1.85, F.blanket, x0 + 1.45, fy + 0.55, zc));
+    gFirst.add(box(0.12, 1.1, 1.8, F.bedGrey, x0 + 0.16, fy, zc));
+    gFirst.add(box(0.45, 0.5, 0.4, F.teak, x0 + 0.35, fy, zc - 1.2)); gFirst.add(box(0.45, 0.5, 0.4, F.teak, x0 + 0.35, fy, zc + 1.2)); }
+  // inloopkast: donkere kasten rondom
+  { const r = lbl('eerste', 'walkin'); const xs = r.poly.map((p) => p[0]); const zs = r.poly.map((p) => p[1]);
+    gFirst.add(box(Math.max(...xs) - Math.min(...xs) - 0.2, 2.2, 0.45, F.teak, (Math.min(...xs) + Math.max(...xs)) / 2, fy, Math.max(...zs) - 0.35)); }
+  // grote badkamer: bad onder het raam, dubbele wastafel
   { const r = lbl('eerste', 'badkamer-2'); const xs = r.poly.map((p) => p[0]); const zs = r.poly.map((p) => p[1]);
-    gFirst.add(box(0.8, 0.55, 1.75, M.white, Math.max(...xs) - 0.55, fy, (Math.min(...zs) + Math.max(...zs)) / 2)); }
+    gFirst.add(box(0.8, 0.55, 1.75, M.white, Math.max(...xs) - 0.55, fy, (Math.min(...zs) + Math.max(...zs)) / 2));
+    gFirst.add(box(1.4, 0.5, 0.5, F.teak, Math.min(...xs) + 1.0, fy + 0.35, Math.min(...zs) + 0.85)); }
+  // hobbykamer achter rechts: flipperkast, bureau onder het raam, kast
+  { const r = lbl('eerste', 'werkkamer'); const xs = r.poly.map((p) => p[0]); const zs = r.poly.map((p) => p[1]); const x0 = Math.min(...xs); const x1 = Math.max(...xs); const z0 = Math.min(...zs); const z1 = Math.max(...zs);
+    gFirst.add(box(1.9, 0.75, 0.75, F.black, (x0 + x1) / 2, fy, z0 + 0.45));
+    gFirst.add(box(0.7, 1.0, 1.3, F.pinball, x0 + 0.5, fy, z1 - 1.0)); gFirst.add(box(0.7, 0.75, 0.12, F.pinball, x0 + 0.5, fy + 1.0, z1 - 1.6));
+    gFirst.add(box(0.4, 1.5, 1.5, F.black, x1 - 0.3, fy, z1 - 1.0)); }
+  // kamer van Joost achter links: wit bed, grijze kast, groen tentje
+  { const r = lbl('eerste', 'slk-achter'); const xs = r.poly.map((p) => p[0]); const zs = r.poly.map((p) => p[1]); const x0 = Math.min(...xs); const x1 = Math.max(...xs); const z0 = Math.min(...zs); const z1 = Math.max(...zs);
+    gFirst.add(box(0.95, 0.5, 2.0, M.white, x0 + 0.6, fy, z1 - 1.2));
+    gFirst.add(box(1.6, 2.0, 0.6, F.grey, (x0 + x1) / 2, fy, z0 + 0.45));
+    const tent = new THREE.Mesh(new THREE.ConeGeometry(0.6, 1.5, 4), F.green); tent.position.set(x1 - 0.8, fy + 0.75, z0 + 1.4); tent.castShadow = true; gFirst.add(tent); }
 
   // ---------- ramen en deuren (aan de buitenkant) ----------
   const inside = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i]; const [xj, zj] = poly[j]; if ((zi > pt[1]) !== (zj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - zi)) / (zj - zi) + xi) c = !c; } return c; };
@@ -345,41 +376,59 @@ export function mountHouse(container, opts = {}) {
     gGround.add(box(0.15, 2.75, 0.15, M.trim, Math.max(...xs) - 0.1, gy, Math.min(...zs) + 0.05));
     gGround.add(flatMesh(p, BASE + 0.02, M.paver, 0.06)); }
 
-  // ---------- dak (zadeldak, nok van voor naar achter; de rechter dakhelft is open) ----------
+  // ---------- dak: nok van voor naar achter boven het rechterdeel (topgevel boven de erker), lang linker dakvlak met 14 zonnepanelen ----------
   const roofGroup = new THREE.Group();
   {
-    const x0 = -0.35; const x1 = 9.23; const z0 = -0.35; const z1 = 14.15; const ridgeX = (x0 + x1) / 2; const rise = 4.1; const yb = eavesY;
-    // linker dakvlak: buitenkant met pannen, binnenkant met houten beschot (zichtbaar aan de open kant)
-    const slope = (inward) => {
-      const A = [x0, yb, z0]; const B = [ridgeX, yb + rise, z0]; const C = [ridgeX, yb + rise, z1]; const D = [x0, yb, z1];
-      const order = inward ? [A, B, C, A, C, D] : [A, C, B, A, D, C];
+    const x0 = -0.35; const x1 = 9.23; const z0 = -0.35; const z1 = 14.15; const ridgeX = 5.87; const rise = 3.9; const yb = eavesY;
+    const slope = (xa, inward) => {
+      const A = [xa, yb, z0]; const B = [ridgeX, yb + rise, z0]; const C = [ridgeX, yb + rise, z1]; const D = [xa, yb, z1];
+      let order = [A, C, B, A, D, C];
+      if (xa > ridgeX) order = [A, B, C, A, C, D];
+      if (inward) order = [order[0], order[2], order[1], order[3], order[5], order[4]];
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(order.flat(), 3));
-      const sl = Math.hypot(ridgeX - x0, rise) / 1.6;
-      const uvOf = (P) => [(P[0] - x0) / (ridgeX - x0) * sl, (P[2] - z0) / 1.6];
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(order.flatMap(uvOf), 2));
+      const sl = Math.hypot(ridgeX - xa, rise) / 1.6;
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(order.flatMap((P) => [Math.abs(P[0] - xa) / Math.abs(ridgeX - xa) * sl, (P[2] - z0) / 1.6]), 2));
       geo.computeVertexNormals();
       return geo;
     };
-    const lm = new THREE.Mesh(slope(false), M.roof); lm.castShadow = true; lm.receiveShadow = true; roofGroup.add(lm);
-    const inner = new THREE.Mesh(slope(true), M.roofIn); inner.position.set(0.06, -0.1, 0); inner.receiveShadow = true; roofGroup.add(inner);
-    // topgevels voor en achter (baksteen)
+    for (const xa of (opts.openRoof ? [x0] : [x0, x1])) {
+      const out = new THREE.Mesh(slope(xa, false), M.roof); out.castShadow = true; out.receiveShadow = true; roofGroup.add(out);
+      const inn = new THREE.Mesh(slope(xa, true), M.roofIn); inn.position.y = -0.1; inn.position.x = xa < ridgeX ? 0.06 : -0.06; roofGroup.add(inn);
+    }
+    // topgevels voor en achter (baksteen) met zolderraampje
     for (const z of [0.0, 13.76]) {
       const gs = new THREE.Shape(); gs.moveTo(0, 0); gs.lineTo(8.88, 0); gs.lineTo(ridgeX, rise - 0.1); gs.closePath();
       const geo = new THREE.ExtrudeGeometry(gs, { depth: WALL, bevelEnabled: false });
       const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 1.6, uv.getY(i) / 1.6);
-      const gm = new THREE.Mesh(geo, M.brick); gm.position.set(0, yb, z - (z ? 0 : 0)); gm.castShadow = true; roofGroup.add(gm);
-      // klein zolderraam in de topgevel
-      const wg = new THREE.Group(); wg.add(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.06), M.trim)); const gl = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.75, 0.07), M.glass); wg.add(gl);
-      wg.position.set(ridgeX, yb + 1.5, z ? z + WALL + 0.02 : -0.03); roofGroup.add(wg);
+      const gm = new THREE.Mesh(geo, M.brick); gm.position.set(0, yb, z); gm.castShadow = true; roofGroup.add(gm);
+      const wg = new THREE.Group(); wg.add(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.8, 0.06), M.trim)); wg.add(new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.66, 0.07), M.glass));
+      wg.position.set(ridgeX, yb + 1.7, z ? z + WALL + 0.02 : -0.03); roofGroup.add(wg);
+      // witte boeidelen langs de topgevel
+      for (const [xa, xb] of [[x0, ridgeX], [x1, ridgeX]]) {
+        const len = Math.hypot(xb - xa, rise); const fb = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 0.08), M.trim);
+        fb.position.set((xa + xb) / 2, yb + rise / 2 - 0.02, z ? z1 : z0); fb.rotation.z = Math.atan2(rise, xb - xa); roofGroup.add(fb);
+      }
     }
-    // nokbalk en witte boeidelen
-    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, z1 - z0 + 0.1), M.roof); ridge.position.set(ridgeX, yb + rise, (z0 + z1) / 2); roofGroup.add(ridge);
-    const fascia = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, z1 - z0), M.trim); fascia.position.set(x0, yb - 0.05, (z0 + z1) / 2); roofGroup.add(fascia);
-    // schoorsteen
-    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.6, 0.6), M.brick); ch.position.set(ridgeX - 0.9, yb + rise - 0.2, 3.2); ch.castShadow = true; roofGroup.add(ch);
-    // witte band onder de dakgoot rondom
-    for (const [a, b] of [[[0, 0], [8.88, 0]], [[0, 0], [0, 13.76]]]) { const fb = wallBetween(a, b, yb - 0.25, 0.25, WALL + 0.06, M.trim); roofGroup.add(fb); }
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, z1 - z0 + 0.1), M.roof); ridge.position.set(ridgeX, yb + rise, (z0 + z1) / 2); roofGroup.add(ridge);
+    for (const xa of [x0, x1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.24, z1 - z0), M.trim); f.position.set(xa, yb - 0.05, (z0 + z1) / 2); roofGroup.add(f); }
+    // zonnepanelen (14, staand) op het linker dakvlak, in het patroon van de SolarEdge-indeling
+    const ang = Math.atan2(rise, ridgeX - x0); const slopeLen = Math.hypot(ridgeX - x0, rise);
+    const pvTex = canvasTex(128, 220, (g, w, h) => { g.fillStyle = '#10151d'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(120,140,170,.35)'; g.lineWidth = 1; for (let x = 0; x <= w; x += w / 6) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y <= h; y += h / 10) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } });
+    const pvMat = new THREE.MeshStandardMaterial({ map: pvTex, roughness: 0.25, metalness: 0.4 });
+    const PW = 1.05; const PL = 1.72; const colZ = (c) => 7.0 + (c - 4.5) * (PW + 0.03);
+    const rows = [[0.9, [1, 2, 7, 8]], [0.9 + PL + 0.04, [1, 2, 3, 4, 5, 6, 7, 8]], [0.9 + 2 * (PL + 0.04), [6, 7]]]; // van de goot naar de nok
+    for (const [sAlong, cols] of rows) {
+      const sm = sAlong + PL / 2; if (sm + PL / 2 > slopeLen - 0.2) continue;
+      for (const c of cols) {
+        const pv = new THREE.Mesh(new THREE.BoxGeometry(PL, 0.04, PW), pvMat);
+        pv.position.set(x0 + Math.cos(ang) * sm - Math.sin(ang) * 0.06, yb + Math.sin(ang) * sm + Math.cos(ang) * 0.06, colZ(c));
+        pv.rotation.z = ang; pv.castShadow = true; roofGroup.add(pv);
+      }
+    }
+    // schoorsteen op de open plek in de bovenste rij
+    { const sm = 0.9 + 2 * (PL + 0.04) + 0.5; const ch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.4, 0.6), M.brick);
+      ch.position.set(x0 + Math.cos(ang) * sm, yb + Math.sin(ang) * sm + 0.4, colZ(5)); ch.castShadow = true; roofGroup.add(ch); }
   }
   root.add(roofGroup);
 
@@ -441,7 +490,8 @@ export function mountHouse(container, opts = {}) {
   const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 200);
   const target = new THREE.Vector3(7.8, 3.0, 6.0);
   let theta = 0.78; let phi = 1.0; let dist = 33; // vanaf rechtsvoor, open kant in beeld
-  let auto = opts.autoRotate !== false; let lastInteract = 0; let zoomed = false;
+  if (opts.view) { ({ theta = theta, phi = phi } = opts.view); if (opts.view.dist) { dist = opts.view.dist; } if (opts.view.target) target.set(...opts.view.target); }
+  let auto = opts.autoRotate !== false; let lastInteract = 0; let zoomed = !!(opts.view && opts.view.dist);
   function placeCamera() {
     camera.position.set(target.x + dist * Math.sin(phi) * Math.sin(theta), target.y + dist * Math.cos(phi), target.z + dist * Math.sin(phi) * Math.cos(theta));
     camera.lookAt(target);
