@@ -695,3 +695,20 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 .fl-val b { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
 .fl-pos { color: #16A34A; } .fl-neg { color: #DC2626; }
 @media (max-width: 700px) { .fl-val { grid-template-columns: minmax(0, 1fr); } }
+
+/* Slim stroom gebruiken */
+.sm-now { display: flex; align-items: baseline; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--soft); }
+.sm-now strong { font-size: 18px; }
+.sm-now.g-low { background: rgba(22, 163, 74, .14); } .sm-now.g-high { background: rgba(220, 38, 38, .14); }
+.sm-wins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sm-win { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.sm-win strong { font-size: 18px; }
+.sm-win small { color: var(--muted); font-size: 12px; }
+.sm-sec h3 { font-size: 14px; margin: 4px 0 8px; }
+.sm-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.sm-stats > div { display: flex; flex-direction: column; gap: 2px; }
+.sm-stats strong { font-size: 17px; } .sm-stats small { color: var(--muted); font-size: 12px; }
+.sm-ev { display: grid; grid-template-columns: 1.4fr .8fr .6fr 1.6fr; gap: 8px; font-size: 13px; padding: 6px 0; border-top: 1px solid var(--line); }
+.sm-bad { color: #DC2626; font-weight: 600; }
+@media (max-width: 700px) { .sm-wins { grid-template-columns: minmax(0, 1fr); } .sm-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .sm-ev { grid-template-columns: 1fr 1fr; } }
+.sm-win .label, .sm-stats .label { font-size: 12px; color: var(--muted); }

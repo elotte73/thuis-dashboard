@@ -379,6 +379,7 @@
       ${costCard()}
 
       ${priceCard()}
+      ${smartCard()}
 
       ${compareCard()}
 
@@ -461,6 +462,7 @@
     try { S.heat = await api('GET', '/api/history/heating'); schedule(); } catch (e) { /* stil */ }
     try { S.costs = await api('GET', '/api/history/costs'); schedule(); } catch (e) { /* stil */ }
     try { S.flows = await api('GET', '/api/flows/today'); schedule(); } catch (e) { /* stil */ }
+    try { S.smart = await api('GET', '/api/smart'); schedule(); } catch (e) { /* stil */ }
   }
 
   // ----- Stroom vandaag: herkomst van het huisverbruik, accu en net -----
@@ -637,6 +639,56 @@
         <div class="pchart">${bars}</div>
         <div class="legend"><span><i class="g-low"></i>Goedkoop</span><span><i class="g-normal"></i>Normaal</span><span><i class="g-high"></i>Duur</span><span class="muted">Prijzen inclusief belastingen</span></div>
       </section>`;
+  }
+
+  // ----- Slim stroom gebruiken: goedkoopste momenten vooruit en terugblik op dure momenten -----
+  function smartCard() {
+    const sm = S.smart;
+    if (!sm) return '';
+    const a = sm.ahead || {}; const rv = sm.review || {};
+    const ct = (v) => (v == null ? '–' : `${(v * 100).toLocaleString('nl-NL', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ct`);
+    const tm = (t) => new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' });
+    const dayName = (t) => {
+      const d = new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' });
+      const td = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' });
+      const tmw = new Date(Date.now() + 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' });
+      return d === td ? 'vandaag' : d === tmw ? 'morgen' : new Date(t).toLocaleDateString('nl-NL', { weekday: 'short', timeZone: 'Europe/Amsterdam' });
+    };
+    const label = { 1: 'Droger / korte was (1 uur)', 2: 'Vaatwasser / wasmachine (2 uur)', 3: 'Lang programma (3 uur)' };
+    const kwhRun = { 1: 2.5, 2: 1.2, 3: 1.5 }; // ruwe schatting per keer
+    const wins = (a.windows || []).map((w) => {
+      const startsNow = w.start <= Date.now() + 5 * 60000;
+      const save = w.vsNow > 0.005 ? `scheelt ± € ${nl(w.vsNow * kwhRun[w.hours], 2)} t.o.v. nu` : 'nu is al het goedkoopst';
+      return `<div class="sm-win"><span class="label">${esc(label[w.hours])}</span>
+        <strong>${startsNow ? 'Nu starten' : `${dayName(w.start)} ${tm(w.start)}`}</strong>
+        <small>${ct(w.avg)} gemiddeld · ${esc(save)}</small></div>`;
+    }).join('');
+    const nowCls = a.now == null ? 'normal' : a.now <= a.cheap ? 'low' : a.now >= a.dear ? 'high' : 'normal';
+    const nowTxt = { low: 'Goedkoop: goed moment om iets aan te zetten', normal: 'Gemiddeld', high: 'Duur: wacht met grote verbruikers' }[nowCls];
+    const t = rv.totals || {};
+    const evs = (rv.events || []).slice(0, 6).map((e) => `<div class="sm-ev">
+        <span>${esc(dayName(e.start))} ${tm(e.start)} · ${e.minutes} min</span>
+        <span>${nl(e.kwh, 1)} kWh${e.gridKwh < e.kwh - 0.1 ? ` (net ${nl(e.gridKwh, 1)})` : ''}</span>
+        <span>${e.avgPrice != null && e.gridKwh > 0.05 ? ct(e.avgPrice) : 'zon/accu'}</span>
+        <span class="${e.saving >= 0.05 ? 'sm-bad' : 'muted'}">${e.saving >= 0.01 ? `€ ${nl(e.saving, 2)} duurder dan ${tm(e.bestAt)}` : 'goed moment'}</span>
+      </div>`).join('');
+    const car = (rv.ev || []).slice(0, 3).map((e) => `<div class="sm-ev"><span>${esc(dayName(e.start))} ${tm(e.start)} · ${Math.round(e.minutes / 60 * 10) / 10} uur</span><span>${nl(e.gridKwh, 1)} kWh</span><span>${ct(e.avgPrice)}</span><span class="${e.saving >= 0.5 ? 'sm-bad' : 'muted'}">${e.saving >= 0.05 ? `goedkoopste blok: ${ct(e.bestPrice)} (± € ${nl(e.saving, 2)})` : 'goed moment'}</span></div>`).join('');
+    return `<section class="card s12">
+      <div class="card-head"><h2>Slim stroom gebruiken</h2><span class="muted gz-small">${a.until ? `prijzen bekend t/m ${esc(dayName(a.until - 1))} ${tm(a.until)}` : ''}</span></div>
+      ${a.reliable === false ? '<div class="zp-warn">Prijzen niet actueel, advies onder voorbehoud.</div>' : ''}
+      <div class="sm-now g-${nowCls}"><strong>Nu ${ct(a.now)}</strong><span>${esc(nowTxt)}</span></div>
+      <div class="sm-wins">${wins || '<p class="muted">Geen prijzen bekend.</p>'}</div>
+      <p class="muted gz-small" style="margin:0">Tip: gebruik de uitgestelde start van de vaatwasser of wasmachine. Zolang de accu nog vol genoeg is, vangt die de avondpiek op; is hij leeg, dan betaal je de piekprijs. Bedragen per keer zijn een schatting.</p>
+      ${rv.days && rv.days.length ? `<div class="sm-sec"><h3>Afgelopen ${rv.days.length === 1 ? 'dag' : `${rv.days.length} dagen`}</h3>
+        <div class="sm-stats">
+          <div><span class="label">Van het net</span><strong>${nl(t.kwh, 1)} kWh</strong><small>€ ${nl(t.cost, 2)}</small></div>
+          <div><span class="label">Gem. betaald</span><strong>${ct(t.avgPaid)}</strong><small>per kWh</small></div>
+          <div><span class="label">Op dure momenten</span><strong>${nl(t.dearKwh, 1)} kWh</strong><small>duurste kwart van de dag</small></div>
+          <div><span class="label">Had kunnen schelen</span><strong>€ ${nl(t.avoidable, 2)}</strong><small>als dat in een goedkoop kwartier was</small></div>
+        </div></div>` : ''}
+      ${evs ? `<div class="sm-sec"><h3>Grote verbruikers (meer dan 1,8 kW)</h3>${evs}</div>` : ''}
+      ${car ? `<div class="sm-sec"><h3>Auto laden</h3>${car}</div>` : ''}
+    </section>`;
   }
 
   // ----- Vergelijken: dit jaar, een ander jaar en het gemiddelde voor jouw woning -----

@@ -221,6 +221,132 @@ function exportPrice(pt, t) {
   return base + (t < SALDERING_TOT ? eb : 0) + (base > 0 ? base * bonus : 0);
 }
 
+// ---------- Slim stroom gebruiken ----------
+// 1) Vooruit: goedkoopste aaneengesloten blok van 1, 2 en 3 uur in de bekende prijzen (vaatwasser, wasmachine, droger).
+// 2) Terug: per dag hoeveel stroom er van het net kwam op dure momenten, welke grote verbruikers wanneer draaiden
+//    en wat het had gescheeld als ze op het goedkoopste moment van die dag hadden gedraaid. De auto apart.
+function bestWindows(now = Date.now()) {
+  const pv = zonneplan.priceView(now);
+  const hours = (pv.hours || []).filter((h) => h.end > now).sort((a, b) => a.start - b.start);
+  if (!hours.length) return { reliable: false, windows: [] };
+  const nowP = pv.now ? pv.now.incl : hours[0].incl;
+  const out = [];
+  for (const len of [1, 2, 3]) {
+    let best = null;
+    for (let i = 0; i + len <= hours.length; i++) {
+      const blk = hours.slice(i, i + len);
+      if (blk.some((h, j) => j && h.start !== blk[j - 1].end)) continue;
+      const avg = blk.reduce((a, h) => a + h.incl, 0) / len;
+      const start = Math.max(blk[0].start, now);
+      if (!best || avg < best.avg - 1e-6) best = { start, end: blk[len - 1].end, avg };
+    }
+    if (best) out.push({ hours: len, start: best.start, end: best.end, avg: Math.round(best.avg * 10000) / 10000, vsNow: Math.round((nowP - best.avg) * 10000) / 10000 });
+  }
+  const sorted = hours.map((h) => h.incl).sort((a, b) => a - b);
+  const q = (f) => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))];
+  return {
+    reliable: pv.reliable, now: nowP, nowGroup: pv.now && pv.now.group, until: pv.pricesUntil,
+    windows: out, cheap: q(0.25), dear: q(0.75),
+    dearHours: hours.filter((h) => h.incl >= q(0.75)).map((h) => h.start),
+  };
+}
+
+let smartCache = null;
+function smartReview(daysBack = 7) {
+  const now = Date.now();
+  if (smartCache && now - smartCache.at < 10 * 60000) return smartCache.data;
+  const fsm = require('fs'); const zlib = require('zlib');
+  const dir = path.join(DATA_DIR, 'log');
+  const roles = detectRoles();
+  const read = (name) => {
+    const f = path.join(dir, name);
+    try {
+      if (fsm.existsSync(f)) return fsm.readFileSync(f, 'utf8');
+      if (fsm.existsSync(`${f}.gz`)) return zlib.gunzipSync(fsm.readFileSync(`${f}.gz`)).toString('utf8');
+    } catch { /* */ }
+    return '';
+  };
+  const days = [];
+  const today = localDate(now);
+  for (let i = daysBack - 1; i >= 0; i--) {
+    const d = localDate(now - i * 86400000);
+    if (!days.includes(d)) days.push(d);
+  }
+  if (!days.includes(today)) days.push(today);
+  const result = { days: [], events: [], ev: [], totals: { kwh: 0, cost: 0, dearKwh: 0, avoidable: 0 } };
+  for (const day of days) {
+    const txt = read(`${day}.jsonl`);
+    if (!txt || !roles.p1) continue;
+    const prices = [];
+    for (const line of read(`prices-${day}.jsonl`).split('\n')) {
+      if (!line) continue;
+      try { const r = JSON.parse(line); if (r.power && r.power.incl != null) prices.push({ t: r.t, p: r.power.incl }); } catch { /* */ }
+    }
+    if (prices.length < 8) continue;
+    prices.sort((a, b) => a.t - b.t);
+    const ps = prices.map((x) => x.p).sort((a, b) => a - b);
+    const p25 = ps[Math.floor(ps.length * 0.25)]; const p75 = ps[Math.min(ps.length - 1, Math.floor(ps.length * 0.75))];
+    const pMin = ps[0];
+    let pi = 0;
+    const priceAt = (t) => { while (pi + 1 < prices.length && prices[pi + 1].t <= t + 60000) pi++; return prices[pi].t <= t + 60000 ? prices[pi].p : null; };
+    const g = (r, id, c) => { const v = ((r.d || {})[id] || {})[c]; return typeof v === 'number' ? v : null; };
+    let prev = {}; let lastT = null;
+    const D = { day, kwh: 0, cost: 0, dearKwh: 0, avoidable: 0, avgDay: ps.reduce((a, b) => a + b, 0) / ps.length, min: pMin, max: ps[ps.length - 1] };
+    let cur = null;
+    const close = () => {
+      if (cur && cur.min >= 8 && cur.kwh >= 0.15) {
+        const isEv = cur.evMin >= 15;
+        const avgP = cur.gridKwh > 0.01 ? cur.cost / cur.gridKwh : null;
+        // goedkoopste blok van dezelfde duur die dag (per kwartier)
+        const need = Math.max(1, Math.round(cur.min / 15));
+        let best = null;
+        for (let i = 0; i + need <= prices.length; i++) { const a = prices.slice(i, i + need).reduce((x, y) => x + y.p, 0) / need; if (best == null || a < best.a) best = { a, t: prices[i].t }; }
+        const e = { start: cur.t0, minutes: Math.round(cur.min), kwh: Math.round(cur.kwh * 100) / 100, gridKwh: Math.round(cur.gridKwh * 100) / 100, peak: Math.round(cur.peak), avgPrice: avgP != null ? Math.round(avgP * 1000) / 1000 : null, bestPrice: best ? Math.round(best.a * 1000) / 1000 : null, bestAt: best ? best.t : null };
+        e.saving = avgP != null && best ? Math.max(0, Math.round(cur.gridKwh * (avgP - best.a) * 100) / 100) : 0;
+        (isEv ? result.ev : result.events).push(e);
+      }
+      cur = null;
+    };
+    for (const line of txt.split('\n')) {
+      if (!line) continue;
+      let r; try { r = JSON.parse(line); } catch { continue; }
+      const grid = g(r, roles.p1, 'measure_power') ?? prev.grid;
+      const sol = roles.solar ? (g(r, roles.solar, 'measure_power') ?? prev.sol ?? 0) : 0;
+      const bat = roles.battery ? (g(r, roles.battery, 'measure_power') ?? prev.bat ?? 0) : 0;
+      prev = { grid, sol, bat };
+      if (grid == null) continue;
+      const dt = lastT == null ? 1 : Math.min(3, Math.max(0, (r.t - lastT) / 60000)); lastT = r.t;
+      if (!dt) continue;
+      const p = priceAt(r.t);
+      const imp = Math.max(0, grid) * dt / 60000;
+      // huisverbruik zonder het laden van de accu
+      const house = Math.max(0, grid + Math.max(0, sol) - bat);
+      if (p != null) {
+        D.kwh += imp; D.cost += imp * p;
+        if (p >= p75 && p > p25 + 0.005) { D.dearKwh += imp; D.avoidable += imp * (p - p25); }
+      }
+      if (house > 1800) {
+        if (!cur) cur = { t0: r.t, min: 0, kwh: 0, gridKwh: 0, cost: 0, peak: 0, evMin: 0, gap: 0 };
+        cur.min += dt; cur.kwh += house * dt / 60000; cur.gridKwh += imp; cur.cost += imp * (p || 0); cur.peak = Math.max(cur.peak, house); cur.gap = 0;
+        if (house > 4500) cur.evMin += dt;
+      } else if (cur) {
+        cur.gap += dt; if (cur.gap > 4) close();
+      }
+    }
+    close();
+    const r2 = (x) => Math.round(x * 100) / 100;
+    result.days.push({ day, kwh: r2(D.kwh), cost: r2(D.cost), avgPaid: D.kwh > 0.1 ? Math.round((D.cost / D.kwh) * 1000) / 1000 : null, avgDay: Math.round(D.avgDay * 1000) / 1000, min: D.min, max: D.max, dearKwh: r2(D.dearKwh), avoidable: r2(D.avoidable) });
+    result.totals.kwh += D.kwh; result.totals.cost += D.cost; result.totals.dearKwh += D.dearKwh; result.totals.avoidable += D.avoidable;
+  }
+  for (const k of Object.keys(result.totals)) result.totals[k] = Math.round(result.totals[k] * 100) / 100;
+  result.totals.avgPaid = result.totals.kwh > 0.1 ? Math.round((result.totals.cost / result.totals.kwh) * 1000) / 1000 : null;
+  result.events.sort((a, b) => b.start - a.start);
+  result.ev.sort((a, b) => b.start - a.start);
+  smartCache = { at: now, data: result };
+  return result;
+}
+app.get('/api/smart', wrap(async (req, res) => res.json({ ahead: bestWindows(), review: smartReview(7) })));
+
 // Stroomstromen vandaag, per minuut uit de datalogger:
 // waar het huisverbruik vandaan komt (zon / accu / net), waar de accu mee geladen is (zon / net)
 // en wat het net ziet (ingekocht / teruggeleverd). Zon gaat eerst naar het huis, dan naar de accu, dan het net op.
