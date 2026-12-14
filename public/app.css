@@ -712,3 +712,52 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 .sm-bad { color: #DC2626; font-weight: 600; }
 @media (max-width: 700px) { .sm-wins { grid-template-columns: minmax(0, 1fr); } .sm-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .sm-ev { grid-template-columns: 1fr 1fr; } }
 .sm-win .label, .sm-stats .label { font-size: 12px; color: var(--muted); }
+
+/* Woning: 3D-miniatuur en plattegrond */
+.house-card { padding-bottom: 12px; }
+.house-slot { position: relative; height: 460px; margin: 0 -18px; overflow: hidden; }
+.house-3d { position: absolute; inset: 0; width: 100%; height: 100%; }
+.house-floors { display: flex; flex-wrap: wrap; gap: 6px; }
+.plan-acts { display: flex; align-items: center; gap: 10px; }
+.plan-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.plan-tabs small { opacity: .7; font-weight: 600; }
+.plan-wrap { background: var(--soft); border-radius: 14px; padding: 8px; }
+.plan-svg { width: 100%; height: min(70vh, 720px); display: block; touch-action: manipulation; }
+.plan-svg.editing { touch-action: none; }
+.hp-room { fill: #efe6d6; stroke: #b9ab95; stroke-width: 0.05; }
+.hp-room.t-bed, .hp-room.t-office, .hp-room.t-living { fill: #ead7b8; }
+.hp-room.t-bath { fill: #d6e2e6; }
+.hp-room.t-hall { fill: #ddd5c9; }
+.hp-room.t-storage, .hp-room.t-utility, .hp-room.t-garage { fill: #dcdcd8; }
+.hp-room.t-stairs { fill: #cdb48d; }
+.hp-room.t-attic { fill: #e3cfa9; }
+.hp-room.t-garden { fill: #a9c98f; }
+.hp-room.t-drive, .hp-room.t-porch { fill: #c9a596; }
+.hp-room.t-shed { fill: #a98a6c; }
+.hp-room.out { stroke-dasharray: 0.15 0.12; }
+.hp-wall { fill: none; stroke: #3b3630; stroke-width: 0.24; stroke-linejoin: miter; }
+.hp-label { font-size: 0.36px; fill: #6b6153; text-anchor: middle; font-weight: 600; pointer-events: none; }
+.hp-dev { cursor: pointer; }
+.hp-dev circle { fill: #fff; stroke: #8a8f96; stroke-width: 0.05; filter: drop-shadow(0 0.05px 0.08px rgba(0,0,0,.35)); }
+.hp-dev.on circle { fill: #ffd37a; stroke: #e19b1d; }
+.hp-dev.on.k-light circle { filter: drop-shadow(0 0 0.35px #ffb340); }
+.hp-dev.sel circle { stroke: var(--accent, #2563EB); stroke-width: 0.09; }
+.hp-dev.off { opacity: .45; }
+.hp-ico { font-size: 0.34px; text-anchor: middle; pointer-events: none; }
+.hp-val { font-size: 0.3px; text-anchor: middle; fill: #3b3630; font-weight: 700; pointer-events: none; }
+.plan-svg.editing .hp-dev { cursor: grab; }
+.hd-panel { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.hd-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.hd-dim { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.hd-temp { display: inline-flex; align-items: center; gap: 8px; }
+.plan-loose { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.th-dark .hp-room { fill: #3a342c; stroke: #5b5246; }
+.th-dark .hp-room.t-bed, .th-dark .hp-room.t-office, .th-dark .hp-room.t-living { fill: #4a3d2d; }
+.th-dark .hp-room.t-bath { fill: #2f3d42; }
+.th-dark .hp-room.t-hall, .th-dark .hp-room.t-storage, .th-dark .hp-room.t-utility, .th-dark .hp-room.t-garage { fill: #3a3a38; }
+.th-dark .hp-room.t-garden { fill: #2f4a2a; }
+.th-dark .hp-room.t-drive, .th-dark .hp-room.t-porch { fill: #4a3a34; }
+.th-dark .hp-wall { stroke: #d9cbb4; }
+.th-dark .hp-label { fill: #cbbda7; }
+.th-dark .hp-val { fill: #e8dcc8; }
+@media (max-width: 700px) { .house-slot { height: 300px; margin: 0 -12px; } .plan-svg { height: 60vh; } }

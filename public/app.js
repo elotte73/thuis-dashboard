@@ -89,7 +89,7 @@
     applyTheme();
     renderStatus();
     renderVersion();
-    if (ui.tab === 'overzicht') { const h = overzicht(); if (h !== ui.lastOvHtml) { $('#tab-overzicht').innerHTML = h; ui.lastOvHtml = h; } }
+    if (ui.tab === 'overzicht' && !ui.houseDrag) { const h = overzicht(); if (h !== ui.lastOvHtml) { $('#tab-overzicht').innerHTML = h; ui.lastOvHtml = h; } attachHouse(); }
     if (ui.tab === 'energie') {
       // Niet opnieuw tekenen terwijl iemand de gasprijs aan het typen is
       const act = document.activeElement;
@@ -176,10 +176,202 @@
   }
 
   // ----- Tabblad Overzicht -----
+  // ===================== Woning: 3D-miniatuur en plattegronden =====================
+  const HOUSE_FLOORS = ['kelder', 'begane-grond', 'eerste', 'zolder', 'garage', 'buiten'];
+  const devKind = (d) => {
+    const c = d.virtualClass || d.class;
+    if (c === 'light') return 'light';
+    if (c === 'socket') return 'socket';
+    if (c === 'thermostat') return 'thermo';
+    if (c === 'speaker') return 'speaker';
+    if (/^(washer|dryer|dishwasher|oven|oven_and_microwave|coffeemachine)$/.test(c)) return 'appliance';
+    if (c === 'sensor' || c === 'homealarm' || c === 'doorbell' || c === 'camera') return 'sensor';
+    if ('onoff' in d.caps) return 'socket';
+    return 'other';
+  };
+  const DEV_ICON = { light: '💡', socket: '🔌', thermo: '🌡', speaker: '🔊', appliance: '⚙', sensor: '◉', other: '•' };
+  const devOn = (d) => (d.caps.speaker_playing === true) || (d.caps.onoff === true);
+  const polyCentroid = (poly) => poly.reduce((a, p) => [a[0] + p[0] / poly.length, a[1] + p[1] / poly.length], [0, 0]);
+
+  // Welke kamer hoort bij een Homey-zone? Zoek op naam, anders bij de bovenliggende zone.
+  function roomForZone(zid) {
+    const H = window.HOUSE; if (!H) return null;
+    const byName = {};
+    for (const f of H.floors) for (const r of f.rooms) for (const zn of r.zones || []) byName[zn.toLowerCase()] = { floor: f.id, room: r };
+    const floorZone = { 'begane grond': ['begane-grond', 'hal'], 'eerste verdieping': ['eerste', 'overloop'], zolder: ['zolder', 'zolder-4'], thuis: ['buiten', 'tuin'] };
+    let id = zid; let guard = 0;
+    while (id && S.zones[id] && guard++ < 6) {
+      const n = S.zones[id].name.toLowerCase();
+      if (byName[n]) return byName[n];
+      if (floorZone[n]) { const f = H.floors.find((x) => x.id === floorZone[n][0]); return { floor: f.id, room: f.rooms.find((r) => r.id === floorZone[n][1]) }; }
+      id = S.zones[id].parent;
+    }
+    return null;
+  }
+
+  // Plek van elk apparaat: zelf versleept (instellingen) of automatisch verdeeld in de kamer
+  function devicePlaces() {
+    const H = window.HOUSE; if (!H) return { list: [], loose: [] };
+    const saved = (S.settings && S.settings.housePlaces) || {};
+    const perRoom = new Map(); const list = []; const loose = [];
+    const devs = Object.values(S.devices).filter((d) => !/^(button|remote)$/.test(d.class)).sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+    for (const d of devs) {
+      if (saved[d.id]) { list.push({ d, floor: saved[d.id].floor, x: saved[d.id].x, z: saved[d.id].z, saved: true }); continue; }
+      const hit = roomForZone(d.zone);
+      if (!hit || !hit.room) { loose.push(d); continue; }
+      const key = `${hit.floor}/${hit.room.id}`;
+      if (!perRoom.has(key)) perRoom.set(key, { hit, devs: [] });
+      perRoom.get(key).devs.push(d);
+    }
+    for (const { hit, devs: ds } of perRoom.values()) {
+      const r = hit.room;
+      const c = r.at || (r.poly ? polyCentroid(r.poly) : [4, 6]);
+      const cols = Math.ceil(Math.sqrt(ds.length)); const gap = 0.75;
+      ds.forEach((d, i) => {
+        const cx = (i % cols) - (cols - 1) / 2; const cz = Math.floor(i / cols) - (Math.ceil(ds.length / cols) - 1) / 2;
+        list.push({ d, floor: hit.floor, x: +(c[0] + cx * gap).toFixed(2), z: +(c[1] + 0.45 + cz * gap).toFixed(2), saved: false });
+      });
+    }
+    return { list, loose };
+  }
+
+  // ---------- 3D-kaart op Overzicht ----------
+  let house3d = null; let houseEl = null; let houseLoading = false; let houseSig = '';
+  function houseCard() {
+    if (!window.HOUSE || ui.houseFailed) return '';
+    return `<section class="card s12 house-card">
+      <div class="card-head"><h2>${esc(window.HOUSE.address)}</h2><span class="muted gz-small">sleep om te draaien · tik op een verdieping voor de plattegrond</span></div>
+      <div id="house-slot" class="house-slot"></div>
+      <div class="house-floors">${HOUSE_FLOORS.map((f) => `<button type="button" class="chip" data-house="open" data-floor="${f}">${esc(window.HOUSE.floors.find((x) => x.id === f).name)}</button>`).join('')}</div>
+    </section>`;
+  }
+  function attachHouse() {
+    const slot = document.getElementById('house-slot');
+    if (!slot) return;
+    if (!houseEl) { houseEl = document.createElement('div'); houseEl.className = 'house-3d'; }
+    if (houseEl.parentNode !== slot) slot.appendChild(houseEl);
+    if (!house3d && !houseLoading) {
+      houseLoading = true;
+      import('/house3d.js').then((m) => {
+        house3d = m.mountHouse(houseEl, { dark: document.documentElement.classList.contains('th-dark'), onPick: (f) => { ui.house = { floor: f || 'begane-grond' }; ui.lastOvHtml = ''; schedule(); } });
+        houseSig = ''; updateHouse3d();
+      }).catch((e) => { console.warn('3D-woning niet beschikbaar', e); ui.houseFailed = true; ui.lastOvHtml = ''; schedule(); });
+    } else updateHouse3d();
+  }
+  function updateHouse3d() {
+    if (!house3d) return;
+    const { list } = devicePlaces();
+    const items = list.filter((p) => ['light', 'socket', 'appliance'].includes(devKind(p.d)) || devOn(p.d)).map((p) => ({ id: p.d.id, floor: p.floor, x: p.x, z: p.z, kind: devKind(p.d), on: devOn(p.d) }));
+    const sig = JSON.stringify(items);
+    if (sig === houseSig) return;
+    houseSig = sig; house3d.setDevices(items);
+  }
+
+  // ---------- plattegrond per verdieping ----------
+  function planView() {
+    const H = window.HOUSE; const fid = ui.house.floor || 'begane-grond';
+    const fl = H.floors.find((f) => f.id === fid) || H.floors[1];
+    const { list, loose } = devicePlaces();
+    const here = list.filter((p) => p.floor === fl.id);
+    const pts = [...fl.outline, ...fl.rooms.flatMap((r) => r.poly || [])];
+    const xs = pts.map((p) => p[0]); const zs = pts.map((p) => p[1]);
+    const pad = 0.9; const vb = [Math.min(...xs) - pad, Math.min(...zs) - pad, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...zs) - Math.min(...zs) + 2 * pad];
+    const path = (poly) => `M${poly.map((p) => `${p[0]},${p[1]}`).join('L')}Z`;
+    const rooms = fl.rooms.filter((r) => r.poly).map((r) => `<path class="hp-room t-${r.type}${r.outside ? ' out' : ''}" d="${path(r.poly)}"/>`).join('');
+    const area = (poly) => Math.abs(poly.reduce((a, p, i) => { const q = poly[(i + 1) % poly.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+    const labels = fl.rooms.filter((r) => r.name && (!r.poly || area(r.poly) >= 1)).map((r) => { const c = r.at || polyCentroid(r.poly); return `<text class="hp-label" x="${c[0].toFixed(2)}" y="${(c[1] - 0.25).toFixed(2)}">${esc(r.name)}</text>`; }).join('');
+    const walls = fl.outdoor ? '' : `<path class="hp-wall" d="${path(fl.outline)}"/>`;
+    const sel = ui.houseSel && S.devices[ui.houseSel] ? S.devices[ui.houseSel] : null;
+    const marks = here.map((p) => {
+      const k = devKind(p.d); const on = devOn(p.d);
+      const val = k === 'thermo' && p.d.caps.measure_temperature != null ? `${nl(p.d.caps.measure_temperature, 1)}°` : k === 'sensor' && p.d.caps.measure_temperature != null ? `${nl(p.d.caps.measure_temperature, 1)}°` : '';
+      return `<g class="hp-dev k-${k}${on ? ' on' : ''}${sel && sel.id === p.d.id ? ' sel' : ''}${p.d.available === false ? ' off' : ''}" data-house="dev" data-id="${esc(p.d.id)}" transform="translate(${p.x} ${p.z})">
+        <circle r="0.32"/><text class="hp-ico" y="0.11">${DEV_ICON[k]}</text>${val ? `<text class="hp-val" y="0.72">${esc(val)}</text>` : ''}<title>${esc(p.d.name)}</title></g>`;
+    }).join('');
+    const tabs = HOUSE_FLOORS.map((f) => { const n = list.filter((p) => p.floor === f).length; return `<button type="button" class="chip ${f === fl.id ? 'on' : ''}" data-house="floor" data-floor="${f}">${esc(H.floors.find((x) => x.id === f).name)}${n ? ` <small>${n}</small>` : ''}</button>`; }).join('');
+    return `<div class="grid"><section class="card s12 plan-card">
+      <div class="card-head"><h2><button type="button" class="linkbtn" data-house="close">‹ Huis</button> ${esc(fl.name)}</h2>
+        <div class="plan-acts">${ui.houseEdit ? '<span class="muted gz-small">Sleep een apparaat naar de juiste plek</span><button type="button" class="btn" data-house="edit">Klaar</button>' : '<button type="button" class="btn" data-house="edit">Plek aanpassen</button>'}</div></div>
+      <div class="plan-tabs">${tabs}</div>
+      <div class="plan-wrap"><svg class="plan-svg${ui.houseEdit ? ' editing' : ''}" viewBox="${vb.map((v) => v.toFixed(2)).join(' ')}" preserveAspectRatio="xMidYMid meet" data-floor="${fl.id}">${rooms}${walls}${labels}${marks}</svg></div>
+      ${sel ? houseDevPanel(sel) : '<p class="muted gz-small" style="margin:0">Tik op een lamp of stekker om hem aan of uit te zetten; tik op andere apparaten voor details.</p>'}
+      ${loose.length && fl.id === 'buiten' ? `<div class="plan-loose"><span class="muted gz-small">Zonder kamer in Homey:</span> ${loose.map((d) => `<button type="button" class="chip" data-house="dev" data-id="${esc(d.id)}">${DEV_ICON[devKind(d)]} ${esc(d.name)}</button>`).join('')}</div>` : ''}
+    </section></div>`;
+  }
+  function houseDevPanel(d) {
+    const k = devKind(d); const c = d.caps; const zone = S.zones[d.zone] ? S.zones[d.zone].name : '';
+    const rows = [];
+    if ('onoff' in c) rows.push(`<button type="button" class="btn ${c.onoff ? 'primary' : ''}" data-house="toggle" data-id="${esc(d.id)}">${c.onoff ? 'Aan' : 'Uit'}</button>`);
+    if ('dim' in c) rows.push(`<label class="hd-dim">Helderheid <input type="range" min="1" max="100" value="${Math.round((c.dim || 0) * 100)}" data-house-dim="${esc(d.id)}"></label>`);
+    if ('target_temperature' in c) rows.push(`<span class="hd-temp"><button type="button" class="btn" data-house="temp" data-id="${esc(d.id)}" data-delta="-0.5">−</button><strong>${nl(c.target_temperature, 1)}°</strong><button type="button" class="btn" data-house="temp" data-id="${esc(d.id)}" data-delta="0.5">+</button></span>`);
+    const facts = [];
+    if (c.measure_temperature != null) facts.push(`${nl(c.measure_temperature, 1)} °C`);
+    if (c.measure_humidity != null) facts.push(`${nl(c.measure_humidity)}% vocht`);
+    if (c.measure_power != null) facts.push(`${fmtW(c.measure_power)}`);
+    if (c.measure_battery != null) facts.push(`batterij ${nl(c.measure_battery)}%`);
+    if (c.display_status) facts.push(String(c.display_status));
+    if (c.alarm_motion != null) facts.push(c.alarm_motion ? 'beweging' : 'geen beweging');
+    if (c.alarm_contact != null) facts.push(c.alarm_contact ? 'open' : 'dicht');
+    if (k === 'speaker' && c.speaker_track) facts.push(`${c.speaker_playing ? '▶' : '⏸'} ${c.speaker_track}`);
+    return `<div class="hd-panel"><div><b>${DEV_ICON[k]} ${esc(d.name)}</b><br><small class="muted">${esc(zone)}${d.available === false ? ' · niet bereikbaar' : ''}${facts.length ? ` · ${esc(facts.join(' · '))}` : ''}</small></div>
+      <div class="hd-ctrl">${rows.join('')}${ui.houseEdit && S.settings.housePlaces && S.settings.housePlaces[d.id] ? `<button type="button" class="linkbtn" data-house="reset" data-id="${esc(d.id)}">Automatische plek</button>` : ''}<button type="button" class="linkbtn" data-house="unsel">Sluiten</button></div></div>`;
+  }
+
+  // klikken en slepen op de plattegrond
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-house]');
+    if (!b) return;
+    const k = b.dataset.house; const id = b.dataset.id;
+    const toast = (m) => window.tdToast && window.tdToast(m);
+    if (k === 'open' || k === 'floor') { ui.house = { floor: b.dataset.floor }; ui.houseSel = null; }
+    else if (k === 'close') { ui.house = null; ui.houseSel = null; ui.houseEdit = false; }
+    else if (k === 'edit') ui.houseEdit = !ui.houseEdit;
+    else if (k === 'unsel') ui.houseSel = null;
+    else if (k === 'dev') {
+      if (ui.houseMoved) { ui.houseMoved = false; return; }
+      const d = S.devices[id]; if (!d) return;
+      const kind = devKind(d);
+      if (!ui.houseEdit && (kind === 'light' || kind === 'socket') && 'onoff' in d.caps && ui.houseSel !== id) {
+        try { await setCap(id, 'onoff', !d.caps.onoff); d.caps.onoff = !d.caps.onoff; } catch (e) { toast(e.message); }
+      }
+      ui.houseSel = id;
+    } else if (k === 'toggle') { const d = S.devices[id]; try { await setCap(id, 'onoff', !d.caps.onoff); d.caps.onoff = !d.caps.onoff; } catch (e) { toast(e.message); } }
+    else if (k === 'temp') { const d = S.devices[id]; const t = Math.round(((Number(d.caps.target_temperature) || 19) + Number(b.dataset.delta)) * 2) / 2; try { await setCap(id, 'target_temperature', t); d.caps.target_temperature = t; } catch (e) { toast(e.message); } }
+    else if (k === 'reset') { try { S.settings = await api('PUT', '/api/settings', { housePlaces: { [id]: null } }); } catch (e) { toast(e.message); } }
+    ui.lastOvHtml = ''; schedule();
+  });
+  document.addEventListener('change', async (ev) => {
+    const id = ev.target.dataset && ev.target.dataset.houseDim; if (!id) return;
+    try { await setCap(id, 'dim', Number(ev.target.value) / 100); } catch (e) { if (window.tdToast) window.tdToast(e.message); }
+  });
+  // slepen in de bewerkmodus
+  document.addEventListener('pointerdown', (ev) => {
+    if (!ui.houseEdit) return;
+    const g = ev.target.closest && ev.target.closest('.hp-dev'); const svg = g && g.ownerSVGElement;
+    if (!g || !svg) return;
+    ev.preventDefault();
+    const id = g.dataset.id; const floor = svg.dataset.floor; ui.houseDrag = true; let moved = false;
+    const toLocal = (e) => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
+    const move = (e) => { const p = toLocal(e); moved = true; g.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`); };
+    const upH = async (e) => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', upH);
+      ui.houseDrag = false;
+      if (moved) {
+        ui.houseMoved = true; setTimeout(() => { ui.houseMoved = false; }, 300);
+        const p = toLocal(e);
+        try { S.settings = await api('PUT', '/api/settings', { housePlaces: { [id]: { floor, x: p.x, z: p.y } } }); } catch (err) { if (window.tdToast) window.tdToast(err.message); }
+      }
+      ui.lastOvHtml = ''; schedule();
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', upH);
+  });
+
   function overzicht() {
+    if (ui.house) return `${offlineBanner()}${planView()}`;
     const e = energy();
     return `${offlineBanner()}
     <div class="grid">
+      ${houseCard()}
       <section class="card s6">
         <div class="card-head"><h2>Energie nu</h2><span>P1-meter</span></div>
         <div><div class="big">${fmtW(e.grid == null ? null : Math.abs(e.grid))}</div><div class="muted" style="font-size:13px">${gridLabel(e.grid)}${e.phasePct != null ? ` · ${nl(e.phasePct)}% van je aansluiting` : ''}</div></div>

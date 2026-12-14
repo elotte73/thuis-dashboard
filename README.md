@@ -130,3 +130,10 @@ Tegel **School** op het Gezin-tabblad met de berichten van school.
 - Elke 15 minuten nieuwe berichten. Verlopen sleutels worden eerst stil vernieuwd met de inlogsessie, anders opnieuw inloggen.
 - De **agenda** van school komt via de knop *Abonneren* in de Social Schools-agenda (webcal-link) bij Gezin → tandwiel → Extra agenda's.
 - Testen zonder Social Schools: `SS_LOGIN` en `SS_API` naar een nagebootste server laten wijzen; `SCHOOL=0` zet het automatisch ophalen uit.
+
+## Woning in 3D en plattegronden (v3.19)
+
+- Op **Overzicht** staat de woning als 3D-miniatuur (three.js, lokaal meegeleverd): opengewerkt aan de rechterkant, warm licht, lampen die aan staan gloeien op. Slepen = draaien, knijpen/scrollen = zoomen.
+- Tik op het huis of een verdieping voor de **plattegrond** (kelder, begane grond, 1e verdieping, zolder, garage, buiten). Apparaten staan in hun Homey-zone; tik om lampen en stekkers te schakelen, dimmen of de thermostaat te zetten.
+- **Plek aanpassen**: apparaten naar de juiste plek slepen (bewaard in de instellingen).
+- De vormen staan in `public/house-data.js` (opgemeten uit de plattegronden van de verkoopbrochure, in meters). Zones koppelen via de `zones`-lijst per kamer.

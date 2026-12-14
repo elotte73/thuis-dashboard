@@ -1178,6 +1178,18 @@ function saveSettings(req, res) {
       next[k] = v;
     }
   }
+  // Plek van apparaten op de plattegrond: { deviceId: { floor, x, z } } in meters; null = terug naar automatisch
+  if (req.body && req.body.housePlaces && typeof req.body.housePlaces === 'object') {
+    const hp = { ...(next.housePlaces || {}) };
+    for (const [id, v] of Object.entries(req.body.housePlaces)) {
+      if (!/^[\w-]{1,64}$/.test(id)) continue;
+      if (v === null) { delete hp[id]; continue; }
+      const x = Number(v.x); const z = Number(v.z);
+      if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > 50 || Math.abs(z) > 50 || !/^[\w-]{1,32}$/.test(String(v.floor))) continue;
+      hp[id] = { floor: String(v.floor), x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
+    }
+    next.housePlaces = hp;
+  }
   // Woning (voor de referentie) en verbruik van eerdere jaren per maand
   if (req.body && req.body.house && typeof req.body.house === 'object') {
     const types = ['flat', 'tussenwoning', 'hoekwoning', '2-onder-1-kap', 'vrijstaand'];
@@ -1222,6 +1234,8 @@ function saveSettings(req, res) {
   return res.json(settings);
 }
 
+// three.js voor de 3D-woning (lokaal meegeleverd, geen internet nodig)
+app.use('/vendor/three', express.static(path.join(__dirname, '..', 'node_modules', 'three', 'build'), { maxAge: '7d' }));
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], maxAge: 0 }));
 
 // ---------- WebSocket ----------
