@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const KEEP = /^(measure_power|meter_power|meter_gas|measure_gas|meter_water|measure_water|measure_temperature|target_temperature|measure_humidity|measure_battery|measure_current|measure_voltage|measure_luminance|anker_|onoff$|evcharger|measure_co2)/;
+const KEEP = /^(numeric_time_elapsed$|numeric_time_remaining$|meter_energy_consumption$|meter_water_consumption$|measure_power|meter_power|meter_gas|measure_gas|meter_water|measure_water|measure_temperature|target_temperature|measure_humidity|measure_battery|measure_current|measure_voltage|measure_luminance|anker_|onoff$|evcharger|measure_co2)/;
 const SKIP = /(rssi|wifi|fail_count|voltage_sag|voltage_swell|_pct$|frequency)/;
 
 const localDate = (ms = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
@@ -50,6 +50,8 @@ class DataLog {
     for (const [id, dev] of Object.entries(this.homey.devices || {})) {
       const caps = {};
       for (const [cap, v] of Object.entries(dev.caps || {})) {
+        // status en programma van huishoudapparaten (Miele e.d.) als korte tekst
+        if (typeof v === 'string' && /^display_(status|program)$/.test(cap)) { caps[cap] = v.slice(0, 40); continue; }
         if (!KEEP.test(cap) || SKIP.test(cap)) continue;
         if (typeof v === 'number' && Number.isFinite(v)) caps[cap] = Math.round(v * 1000) / 1000;
         else if (typeof v === 'boolean') caps[cap] = v ? 1 : 0;

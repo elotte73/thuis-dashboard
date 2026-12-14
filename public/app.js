@@ -666,8 +666,14 @@
     const nowCls = a.now == null ? 'normal' : a.now <= a.cheap ? 'low' : a.now >= a.dear ? 'high' : 'normal';
     const nowTxt = { low: 'Goedkoop: goed moment om iets aan te zetten', normal: 'Gemiddeld', high: 'Duur: wacht met grote verbruikers' }[nowCls];
     const t = rv.totals || {};
-    const kindNl = { was: 'Wasmachine / vaatwasser', droger: 'Droger', koken: 'Koken', auto: 'Auto' };
-    const evs = (rv.events || []).slice(0, 8).map((e) => `<div class="sm-ev">
+    const kindNl = { was: 'Wasmachine / vaatwasser', vaat: 'Vaatwasser', droger: 'Droger', koken: 'Koken', auto: 'Auto' };
+    const runs = (rv.runs || []).slice(0, 8).map((u) => `<div class="sm-ev">
+        <span><b>${esc(u.name)}</b>${u.prog ? ` <small class="muted">${esc(u.prog)}</small>` : ''}<br><small class="muted">${esc(dayName(u.start))} ${tm(u.start)}–${tm(u.end)} · ${u.minutes} min</small></span>
+        <span>+${nl(u.kwh, u.kwh < 1 ? 2 : 1)} kWh${u.meterKwh ? ` <small class="muted">(apparaat: ${nl(u.meterKwh, 1)})</small>` : ''}${u.gridKwh < u.kwh - 0.05 ? `<br><small class="muted">net ${nl(u.gridKwh, 2)}</small>` : ''}</span>
+        <span>${u.avgPrice != null && u.gridKwh > 0.05 ? `€ ${nl(u.cost, 2)} · ${ct(u.avgPrice)}` : 'uit zon/accu'}</span>
+        <span class="${u.saving >= 0.05 ? 'sm-bad' : 'muted'}">${u.kind === 'koken' ? 'niet te verschuiven' : u.saving >= 0.01 ? `€ ${nl(u.saving, 2)} goedkoper om ${tm(u.bestAt)}` : 'goed moment'}</span>
+      </div>`).join('');
+    const evs = (rv.events || []).filter((e) => !e.device).slice(0, 6).map((e) => `<div class="sm-ev">
         <span><b>${esc(kindNl[e.kind] || 'Groot verbruik')}</b><br><small class="muted">${esc(dayName(e.start))} ${tm(e.start)} · ${e.minutes} min</small></span>
         <span>+${nl(e.kwh, e.kwh < 1 ? 2 : 1)} kWh${e.gridKwh < e.kwh - 0.05 ? ` <small class="muted">(net ${nl(e.gridKwh, 1)})</small>` : ''}</span>
         <span>${e.avgPrice != null && e.gridKwh > 0.05 ? `€ ${nl(e.cost, 2)} · ${ct(e.avgPrice)}` : 'uit zon/accu'}</span>
@@ -687,7 +693,10 @@
           <div><span class="label">Op dure momenten</span><strong>${nl(t.dearKwh, 1)} kWh</strong><small>duurste kwart van de dag</small></div>
           <div><span class="label">Had kunnen schelen</span><strong>€ ${nl(t.avoidable, 2)}</strong><small>als dat in een goedkoop kwartier was</small></div>
         </div></div>` : ''}
-      ${rv.base != null ? `<div class="sm-sec"><h3>Grote verbruikers <small class="muted" style="font-weight:500">(sluipverbruik ± ${rv.base} W)</small></h3>
+      ${(rv.appliances || []).length ? `<div class="sm-sec"><h3>Apparaten in Homey <small class="muted" style="font-weight:500">(${esc(rv.appliances.join(', '))})</small></h3>
+        ${runs || '<p class="muted gz-small" style="margin:0">Nog geen programma\'s gezien.</p>'}
+        <p class="muted gz-small" style="margin:6px 0 0">Wanneer een programma liep volgens Homey, en hoeveel extra stroom het huis toen gebruikte boven het sluipverbruik.</p></div>` : ''}
+      ${rv.base != null ? `<div class="sm-sec"><h3>Overige grote verbruikers <small class="muted" style="font-weight:500">(sluipverbruik ± ${rv.base} W)</small></h3>
         ${evs || '<p class="muted gz-small" style="margin:0">Geen grote verbruikers gevonden.</p>'}
         <p class="muted gz-small" style="margin:6px 0 0">Alles wat meer dan 1,2 kW boven het sluipverbruik uitkomt, minstens 5 minuten. Pauzes tot 20 minuten horen bij dezelfde beurt (een vaatwasser warmt bijvoorbeeld twee keer op). Het soort apparaat is een schatting op basis van het patroon; de kWh is alleen het extra verbruik.</p></div>` : ''}
       ${car ? `<div class="sm-sec"><h3>Auto laden</h3>${car}</div>` : ''}

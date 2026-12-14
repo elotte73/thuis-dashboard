@@ -274,6 +274,11 @@ function smartReview(daysBack = 7) {
   }
   if (!days.includes(today)) days.push(today);
   const result = { days: [], events: [], ev: [], totals: { kwh: 0, cost: 0, dearKwh: 0, avoidable: 0 } };
+  // Huishoudapparaten in Homey (wasmachine, droger, vaatwasser, ovens): wanneer liep er een programma?
+  const APPL = /^(washer|dryer|washer_dryer|dishwasher|oven|oven_and_microwave|microwave|cooktop|coffeemachine)$/;
+  const appliances = Object.values(homey.devices || {}).filter((d) => APPL.test(d.class || '') || APPL.test(d.virtualClass || '') || /wasmachine|droger|vaatwasser|oven|magnetron|kookplaat/i.test(d.name));
+  const applKind = (d) => { const c = `${d.class} ${d.name}`.toLowerCase(); return /dryer|droger/.test(c) ? 'droger' : /dish|vaat/.test(c) ? 'vaat' : /wash|was/.test(c) ? 'was' : 'koken'; };
+  result.runs = [];
   for (const day of days) {
     const txt = read(`${day}.jsonl`);
     if (!txt || !roles.p1) continue;
@@ -290,7 +295,7 @@ function smartReview(daysBack = 7) {
     let pi = 0;
     const priceAt = (t) => { while (pi + 1 < prices.length && prices[pi + 1].t <= t + 60000) pi++; return prices[pi].t <= t + 60000 ? prices[pi].p : null; };
     const g = (r, id, c) => { const v = ((r.d || {})[id] || {})[c]; return typeof v === 'number' ? v : null; };
-    let prev = {}; let lastT = null;
+    let prev = {}; let lastT = null; const applState = {};
     const D = { day, kwh: 0, cost: 0, dearKwh: 0, avoidable: 0, avgDay: ps.reduce((a, b) => a + b, 0) / ps.length, min: pMin, max: ps[ps.length - 1] };
     // 1) minutenreeks: huisverbruik (zonder accu-laden), netafname en prijs
     const series = [];
@@ -310,7 +315,14 @@ function smartReview(daysBack = 7) {
         D.kwh += imp; D.cost += imp * p;
         if (p >= p75 && p > p25 + 0.005) { D.dearKwh += imp; D.avoidable += imp * (p - p25); }
       }
-      series.push({ t: r.t, dt, house: Math.max(0, grid + Math.max(0, sol) - bat), imp, p });
+      const run = {};
+      for (const ad of appliances) {
+        const c = (r.d || {})[ad.id];
+        const st = applState[ad.id] = { ...(applState[ad.id] || {}), ...(c || {}) };
+        const on = st.numeric_time_elapsed != null ? st.numeric_time_elapsed > 0 : (st.display_status ? !/^(off|uit|klaar|finished|end|programmed|geprogrammeerd|ready)/i.test(st.display_status) && st.onoff === 1 : st.onoff === 1);
+        if (on) run[ad.id] = { e: st.meter_energy_consumption, prog: st.display_program || null };
+      }
+      series.push({ t: r.t, dt, house: Math.max(0, grid + Math.max(0, sol) - bat), imp, p, run });
     }
     // 2) sluipverbruik: het lage niveau 's nachts (02-06 uur), anders het laagste tiende van de dag
     const hourOf = (t) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZN, hour: '2-digit', hourCycle: 'h23' }).format(new Date(t))) % 24;
@@ -356,8 +368,51 @@ function smartReview(daysBack = 7) {
       if (e.kind === 'koken') e.saving = 0;
       e.active = Math.round(sg.active);
       e.saving = avgP != null && best ? Math.max(0, Math.round(sg.gridExtra * (avgP - best.a) * 100) / 100) : 0;
+      e._day = day;
       (isEv ? result.ev : result.events).push(e);
     }
+    // Programma's per apparaat: aaneengesloten minuten waarin het apparaat aan stond / een programma draaide
+    const dayRuns = [];
+    for (const ad of appliances) {
+      let rr = null;
+      const flush = () => {
+        if (rr && rr.minutes >= 3) {
+          const need = Math.max(1, Math.round(rr.minutes / 15));
+          let best = null;
+          for (let i = 0; i + need <= prices.length; i++) { const av = prices.slice(i, i + need).reduce((x, y) => x + y.p, 0) / need; if (best == null || av < best.a) best = { a: av, t: prices[i].t }; }
+          const avgP = rr.grid > 0.01 ? rr.cost / rr.grid : null;
+          const kind = applKind(ad);
+          // Miele meldt het verbruik van het lopende programma; de hoogste waarde tijdens het programma is het totaal
+          const meter = rr.eMax != null ? rr.eMax : null;
+          dayRuns.push({
+            id: ad.id, name: ad.name, kind, start: rr.t0, end: rr.t1, minutes: Math.round(rr.minutes), prog: rr.prog,
+            kwh: Math.round(rr.extra * 100) / 100, gridKwh: Math.round(rr.grid * 100) / 100, cost: Math.round(rr.cost * 100) / 100,
+            meterKwh: meter != null && meter > 0 ? Math.round(meter * 100) / 100 : null,
+            avgPrice: avgP != null ? Math.round(avgP * 1000) / 1000 : null, bestPrice: best ? Math.round(best.a * 1000) / 1000 : null, bestAt: best ? best.t : null,
+            saving: kind !== 'koken' && avgP != null && best ? Math.max(0, Math.round(rr.grid * (avgP - best.a) * 100) / 100) : 0,
+          });
+        }
+        rr = null;
+      };
+      for (const x of series) {
+        const on = x.run[ad.id];
+        if (on) {
+          if (!rr) rr = { t0: x.t, t1: x.t, minutes: 0, extra: 0, grid: 0, cost: 0, eMax: null, prog: on.prog, gap: 0 };
+          rr.t1 = x.t; rr.minutes += x.dt; rr.gap = 0; if (on.e != null) rr.eMax = Math.max(rr.eMax || 0, on.e); if (on.prog) rr.prog = on.prog;
+          const ex = Math.max(0, x.house - base) * x.dt / 60000; const ge = Math.min(ex, x.imp);
+          rr.extra += ex; rr.grid += ge; rr.cost += ge * (x.p || 0);
+        } else if (rr) { rr.gap += x.dt; if (rr.gap > 3) flush(); }
+      }
+      flush();
+    }
+    // Grote verbruikers die samenvallen met een programma krijgen de naam van dat apparaat
+    for (const e of result.events) {
+      if (e._day !== day) continue;
+      const end = e.start + e.minutes * 60000;
+      const hit = dayRuns.filter((u) => u.start <= end && u.end + 60000 >= e.start).sort((a, b) => (Math.min(b.end, end) - Math.max(b.start, e.start)) - (Math.min(a.end, end) - Math.max(a.start, e.start)))[0];
+      if (hit) { e.device = hit.name; e.kind = hit.kind; e.runId = `${hit.id}:${hit.start}`; if (hit.kind === 'koken') e.saving = 0; }
+    }
+    result.runs.push(...dayRuns);
     const r2 = (x) => Math.round(x * 100) / 100;
     result.days.push({ day, base: D.base != null ? Math.round(D.base) : null, kwh: r2(D.kwh), cost: r2(D.cost), avgPaid: D.kwh > 0.1 ? Math.round((D.cost / D.kwh) * 1000) / 1000 : null, avgDay: Math.round(D.avgDay * 1000) / 1000, min: D.min, max: D.max, dearKwh: r2(D.dearKwh), avoidable: r2(D.avoidable) });
     result.totals.kwh += D.kwh; result.totals.cost += D.cost; result.totals.dearKwh += D.dearKwh; result.totals.avoidable += D.avoidable;
@@ -367,6 +422,8 @@ function smartReview(daysBack = 7) {
   result.base = bases.length ? bases[Math.floor(bases.length / 2)] : null;
   result.totals.avgPaid = result.totals.kwh > 0.1 ? Math.round((result.totals.cost / result.totals.kwh) * 1000) / 1000 : null;
   result.events.sort((a, b) => b.start - a.start);
+  result.runs.sort((a, b) => b.start - a.start);
+  result.appliances = appliances.map((d) => d.name);
   result.ev.sort((a, b) => b.start - a.start);
   smartCache = { at: now, data: result };
   return result;
