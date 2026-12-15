@@ -235,19 +235,111 @@
     return { list, loose };
   }
 
+  // ---------- Startbeeld van het huis (foto dag/nacht met live-lagen) ----------
+  // Coördinaten in pixels van de afbeelding (1344 x 756). Ramen: welke Homey-zones erachter zitten.
+  const HERO = {
+    w: 1344, h: 756,
+    windows: [
+      { zones: ['Gang'], poly: [[340, 407], [360, 410], [360, 452], [340, 449]] },
+      { zones: ['Woonkamer'], poly: [[408, 446], [475, 452], [520, 452], [520, 525], [475, 512], [410, 500]] },
+      { zones: ['Woonkamer'], poly: [[604, 437], [659, 420], [659, 482], [604, 500]] },
+      { zones: ['Woonkamer', 'Keuken'], poly: [[704, 402], [750, 381], [750, 460], [704, 470]] },
+      { zones: ['Keuken'], poly: [[790, 362], [832, 349], [832, 412], [790, 425]] },
+      { zones: ['Slaapkamer Erik en Pauline'], poly: [[414, 297], [514, 311], [514, 385], [414, 370]] },
+      { zones: ['Slaapkamer Erik en Pauline'], poly: [[298, 276], [357, 285], [357, 303], [298, 293]] },
+      { zones: ['Eerste verdieping'], poly: [[704, 284], [742, 274], [742, 285], [704, 295]] },
+      { zones: ['Hobby kamer'], poly: [[790, 252], [832, 242], [832, 297], [790, 310]] },
+      { zones: ['Hobby Kamer'], poly: [[455, 212], [467, 212], [467, 240], [455, 240]] },
+      { zones: ['Garage'], poly: [[984, 334], [1036, 340], [1036, 382], [984, 377]] },
+    ],
+    // tikzones -> plattegrond van die verdieping
+    zones: [
+      { floor: 'zolder', label: 'Zolder', poly: [[236, 256], [520, 88], [633, 66], [893, 212], [576, 330], [357, 272], [330, 278]] },
+      { floor: 'eerste', label: '1e verdieping', poly: [[277, 272], [357, 272], [576, 330], [860, 214], [860, 335], [577, 445], [277, 390]] },
+      { floor: 'begane-grond', label: 'Begane grond', poly: [[277, 390], [577, 445], [860, 335], [860, 455], [577, 566], [277, 502]] },
+      { floor: 'garage', label: 'Garage', poly: [[925, 312], [965, 250], [1150, 248], [1230, 318], [1215, 330], [1215, 422], [1170, 442], [938, 410], [938, 322]] },
+      { floor: 'buiten', label: 'Tuin', poly: [[600, 566], [860, 455], [880, 420], [1240, 395], [1110, 480], [800, 690], [610, 650]] },
+    ],
+    solarAt: [690, 165],
+  };
+  // Zonnestand (graden boven de horizon) voor de wissel tussen dag- en nachtbeeld; midden van Nederland is nauwkeurig genoeg.
+  function sunAltitude(date = new Date(), lat = 52.4, lon = 5.0) {
+    const rad = Math.PI / 180; const d = date.getTime() / 864e5 + 2440587.5 - 2451545.0;
+    const g = (357.529 + 0.98560028 * d) * rad; const q = 280.459 + 0.98564736 * d;
+    const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad; const e = (23.439 - 0.00000036 * d) * rad;
+    const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)); const dec = Math.asin(Math.sin(e) * Math.sin(L));
+    const gmst = (18.697374558 + 24.06570982441908 * d) % 24; const ha = ((gmst * 15 + lon) * rad) - ra;
+    return Math.asin(Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(ha)) / rad;
+  }
+  const nightness = () => { const a = sunAltitude(); return Math.max(0, Math.min(1, (2 - a) / 8)); };
+  const heroMode = () => { try { return localStorage.getItem('td-house-view') || 'foto'; } catch (e) { return 'foto'; } };
+  // lampen per zone (ook in onderliggende zones), voor het oplichten van de ramen
+  function zoneLight(names) {
+    const want = new Set(names.map((n) => n.toLowerCase()));
+    let best = 0;
+    for (const d of Object.values(S.devices)) {
+      if (devKind(d) !== 'light' || !d.caps.onoff) continue;
+      let z = d.zone; let hit = false; let guard = 0;
+      while (z && S.zones[z] && guard++ < 6) { if (want.has(S.zones[z].name.toLowerCase())) { hit = true; break; } z = S.zones[z].parent; }
+      if (hit) best = Math.max(best, d.caps.dim == null ? 1 : Math.max(0.35, Number(d.caps.dim)));
+    }
+    return best;
+  }
+  let heroEl = null; let heroSig = '';
+  function heroBuild() {
+    heroEl = document.createElement('div'); heroEl.className = 'hero';
+    heroEl.innerHTML = `<img class="hero-img day" src="/img/huis-dag.jpg" alt="Ons huis overdag" draggable="false">
+      <img class="hero-img night" src="/img/huis-nacht.jpg" alt="" draggable="false">
+      <svg class="hero-svg" viewBox="0 0 ${HERO.w} ${HERO.h}" preserveAspectRatio="xMidYMid meet" aria-hidden="false">
+        <defs><filter id="hglow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9"/></filter></defs>
+        <g class="hero-glow"></g><g class="hero-hit"></g></svg>
+      <div class="hero-badges"></div>`;
+  }
+  function updateHero() {
+    if (!heroEl) return;
+    const n = nightness(); const e = energy();
+    const lights = HERO.windows.map((w) => zoneLight(w.zones));
+    const t = S.roles.thermostat ? cap(S.roles.thermostat, 'measure_temperature') : null;
+    const sig = JSON.stringify([n.toFixed(2), lights, e.solar, e.soc, e.battPower, e.grid, e.house, t]);
+    if (sig === heroSig) return; heroSig = sig;
+    heroEl.style.setProperty('--night', n.toFixed(3));
+    const pts = (p) => p.map((q) => q.join(',')).join(' ');
+    const glowOp = 0.25 + 0.75 * n;
+    heroEl.querySelector('.hero-glow').innerHTML = HERO.windows.map((w, i) => lights[i]
+      ? `<polygon class="hg-halo" points="${pts(w.poly)}" filter="url(#hglow)" style="opacity:${(glowOp * lights[i]).toFixed(2)}"/><polygon class="hg-pane" points="${pts(w.poly)}" style="opacity:${(glowOp * (0.55 + 0.45 * lights[i])).toFixed(2)}"/>` : '').join('');
+    heroEl.querySelector('.hero-hit').innerHTML = HERO.zones.map((z) => `<polygon class="hh-zone" points="${pts(z.poly)}" data-house="open" data-floor="${z.floor}"><title>${esc(z.label)}</title></polygon>`).join('');
+    const sun = e.solar || 0; const bp = e.battPower;
+    const battTxt = e.soc == null ? '' : `${nl(e.soc)}%${bp != null && Math.abs(bp) > 30 ? ` · ${bp > 0 ? 'laadt' : 'levert'} ${fmtW(Math.abs(bp))}` : ''}`;
+    const [sx, sy] = HERO.solarAt;
+    heroEl.querySelector('.hero-badges').innerHTML = `
+      <button type="button" class="hb hb-sun${sun > 50 ? ' live' : ''}" data-tab="energie" style="left:${(sx / HERO.w * 100).toFixed(2)}%;top:${(sy / HERO.h * 100).toFixed(2)}%">☀ ${sun > 5 ? fmtW(sun) : 'geen zon'}</button>
+      <div class="hb-strip">
+        ${e.house != null ? `<span class="hb">🏠 ${fmtW(e.house)}</span>` : ''}
+        ${battTxt ? `<span class="hb">🔋 ${battTxt}</span>` : ''}
+        ${e.grid != null ? `<span class="hb">${e.grid < 0 ? '↗ terug' : '⚡ net'} ${fmtW(Math.abs(e.grid))}</span>` : ''}
+        ${t != null ? `<span class="hb">🌡 ${nl(t, 1)}° binnen</span>` : ''}
+      </div>`;
+  }
+
   // ---------- 3D-kaart op Overzicht ----------
   let house3d = null; let houseEl = null; let houseLoading = false; let houseSig = '';
   function houseCard() {
-    if (!window.HOUSE || ui.houseFailed) return '';
+    if (!window.HOUSE) return '';
+    const foto = heroMode() === 'foto' || ui.houseFailed;
     return `<section class="card s12 house-card">
-      <div class="card-head"><h2>${esc(window.HOUSE.address)}</h2><span class="muted gz-small">sleep om te draaien · tik op een verdieping voor de plattegrond</span></div>
-      <div id="house-slot" class="house-slot"></div>
+      <div class="card-head"><h2>Ons huis</h2><span class="muted gz-small">${foto ? 'tik op een verdieping, de garage of de tuin' : 'sleep om te draaien · tik op een verdieping'} · <button type="button" class="linkbtn" data-house="mode">${foto ? '3D-model' : 'Foto'}</button></span></div>
+      <div id="house-slot" class="house-slot${foto ? ' is-foto' : ''}"></div>
       <div class="house-floors">${HOUSE_FLOORS.map((f) => `<button type="button" class="chip" data-house="open" data-floor="${f}">${esc(window.HOUSE.floors.find((x) => x.id === f).name)}</button>`).join('')}</div>
     </section>`;
   }
   function attachHouse() {
     const slot = document.getElementById('house-slot');
     if (!slot) return;
+    if (slot.classList.contains('is-foto')) {
+      if (!heroEl) heroBuild();
+      if (heroEl.parentNode !== slot) slot.appendChild(heroEl);
+      updateHero(); return;
+    }
     if (!houseEl) { houseEl = document.createElement('div'); houseEl.className = 'house-3d'; }
     if (houseEl.parentNode !== slot) slot.appendChild(houseEl);
     if (!house3d && !houseLoading) {
@@ -326,6 +418,7 @@
     if (k === 'open' || k === 'floor') { ui.house = { floor: b.dataset.floor }; ui.houseSel = null; }
     else if (k === 'close') { ui.house = null; ui.houseSel = null; ui.houseEdit = false; }
     else if (k === 'edit') ui.houseEdit = !ui.houseEdit;
+    else if (k === 'mode') { try { localStorage.setItem('td-house-view', heroMode() === 'foto' ? '3d' : 'foto'); } catch (e) { /* geen opslag */ } }
     else if (k === 'unsel') ui.houseSel = null;
     else if (k === 'dev') {
       if (ui.houseMoved) { ui.houseMoved = false; return; }

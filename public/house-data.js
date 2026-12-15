@@ -1,4 +1,4 @@
-// Woning Wachtdeur 16: plattegronden uit de verkoopbrochure, omgerekend naar meters.
+// Woning: plattegronden uit de verkoopbrochure, omgerekend naar meters.
 // x = van links naar rechts (gezien vanaf de straat), z = van achter (0) naar voor (straatkant).
 // Punten zijn opgemeten op de plattegronden (pixels) en hieronder omgezet met de schaal van elke tekening.
 (function () {
@@ -85,5 +85,5 @@
   ];
 
   // Grenzen van het huis (zonder buiten) voor schaal en camera
-  window.HOUSE = { address: 'Wachtdeur 16', floors };
+  window.HOUSE = { floors };
 })();

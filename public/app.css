@@ -761,3 +761,25 @@ textarea.field { height: auto; padding: 10px 14px; resize: vertical; font: inher
 .th-dark .hp-label { fill: #cbbda7; }
 .th-dark .hp-val { fill: #e8dcc8; }
 @media (max-width: 700px) { .house-slot { height: 300px; margin: 0 -12px; } .plan-svg { height: 60vh; } }
+
+/* ---------- startbeeld huis (v3.20) ---------- */
+.house-slot.is-foto { height: auto; aspect-ratio: 1344 / 756; background: #f3f1ec; border-radius: 0; }
+.hero { position: absolute; inset: 0; --night: 0; }
+.hero-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-select: none; }
+.hero-img.night { opacity: var(--night); transition: opacity 2s ease; }
+.hero-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hg-halo { fill: #ffb44a; mix-blend-mode: screen; }
+.hg-pane { fill: #ffd98a; mix-blend-mode: screen; }
+.hh-zone { fill: rgba(255, 255, 255, 0); stroke: none; cursor: pointer; transition: fill .15s; }
+@media (hover: hover) { .hh-zone:hover { fill: rgba(255, 220, 140, .18); stroke: rgba(255, 255, 255, .7); stroke-width: 2; } }
+.hh-zone:active { fill: rgba(255, 220, 140, .28); }
+.hero-badges { position: absolute; inset: 0; pointer-events: none; }
+.hb { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+  background: rgba(20, 24, 32, .62); color: #fff; border: 1px solid rgba(255, 255, 255, .18); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+button.hb { pointer-events: auto; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
+.hb-sun { position: absolute; transform: translate(-50%, -50%); }
+.hb-sun.live { background: rgba(214, 150, 20, .85); animation: hbpulse 2.4s ease-in-out infinite; }
+@keyframes hbpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 196, 70, .55); } 50% { box-shadow: 0 0 0 9px rgba(255, 196, 70, 0); } }
+.hb-strip { position: absolute; left: 12px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 60%; }
+@media (max-width: 700px) { .house-slot.is-foto { height: auto; } .hb, button.hb { font-size: 11px; padding: 3px 7px; } .hb-strip { left: 6px; top: auto; bottom: 6px; gap: 4px; max-width: 70%; } }
+@media (prefers-reduced-motion: reduce) { .hb-sun.live { animation: none; } .hero-img.night { transition: none; } }

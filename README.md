@@ -131,6 +131,17 @@ Tegel **School** op het Gezin-tabblad met de berichten van school.
 - De **agenda** van school komt via de knop *Abonneren* in de Social Schools-agenda (webcal-link) bij Gezin → tandwiel → Extra agenda's.
 - Testen zonder Social Schools: `SS_LOGIN` en `SS_API` naar een nagebootste server laten wijzen; `SCHOOL=0` zet het automatisch ophalen uit.
 
+## Startbeeld van het huis (v3.20)
+
+Op Overzicht staat het huis als foto (`public/img/huis-dag.jpg` en `huis-nacht.jpg`, 1344 x 756). Het nachtbeeld komt geleidelijk op als de zon onder gaat (berekend uit de zonnestand, geen internet nodig).
+
+- Ramen lichten op als er in de kamer erachter een lamp aan staat (Homey-zones per raam staan in `HERO.windows` in `public/app.js`).
+- Tik op het dak (zolder), een verdieping, de garage of de tuin voor de plattegrond met bediening.
+- Live: opgewekte zonnestroom op het dak (tik voor Energie), verbruik van het huis, thuisbatterij, net en binnentemperatuur.
+- Via "3D-model" in de kop wissel je naar het oude 3D-model; de keuze wordt per apparaat onthouden.
+
+Nieuwe afbeeldingen? Vervang de twee jpg's met dezelfde afmetingen en hoek, anders kloppen de ramen en tikzones niet meer.
+
 ## Woning in 3D en plattegronden (v3.19)
 
 - Op **Overzicht** staat de woning als 3D-miniatuur (three.js, lokaal meegeleverd): opengewerkt aan de rechterkant, warm licht, lampen die aan staan gloeien op. Slepen = draaien, knijpen/scrollen = zoomen.
