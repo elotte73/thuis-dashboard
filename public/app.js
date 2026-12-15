@@ -261,6 +261,12 @@
       { floor: 'buiten', label: 'Tuin', poly: [[600, 566], [860, 455], [880, 420], [1240, 395], [1110, 480], [800, 690], [610, 650]] },
     ],
     solarAt: [690, 165],
+    // buitenlampen aan de gevel: Homey-lamp herkend aan de naam
+    lamps: [
+      { id: 'voordeur', at: [372, 429], match: /voordeur|voorgevel|voorkant/i },
+      { id: 'zijgevel', at: [681, 425], match: /zijgevel|zijkant|zijmuur|buitenlamp huis/i },
+      { id: 'garage', at: [1064, 365], match: /garage.*buiten|buiten.*garage/i },
+    ],
   };
   // Zonnestand (graden boven de horizon) voor de wissel tussen dag- en nachtbeeld; midden van Nederland is nauwkeurig genoeg.
   function sunAltitude(date = new Date(), lat = 52.4, lon = 5.0) {
@@ -302,20 +308,27 @@
       const xs = w.poly.map((p) => p[0]); const ys = w.poly.map((p) => p[1]);
       const g = w.ground ? `<ellipse cx="${(xs.reduce((a, b) => a + b, 0) / xs.length + (w.ground.dx || 0)).toFixed(0)}" cy="${Math.max(...ys) + 18}" rx="${((Math.max(...xs) - Math.min(...xs)) * 0.9).toFixed(0)}" ry="16" transform="rotate(${w.ground.ang || -12} ${(xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(0)} ${Math.max(...ys) + 18})" fill="#fff"/>` : '';
       return `<mask id="hwm${i}" maskUnits="userSpaceOnUse" x="0" y="0" width="${HERO.w}" height="${HERO.h}"><g filter="url(#hsoft)"><polygon points="${pts(w.poly)}" fill="#fff" stroke="#fff" stroke-width="22" stroke-linejoin="round"/>${g}</g><polygon points="${pts(w.poly)}" fill="#fff"/></mask>`;
-    }).join('');
+    }).join('') + HERO.lamps.map((l) => `<mask id="hlm-${l.id}" maskUnits="userSpaceOnUse" x="0" y="0" width="${HERO.w}" height="${HERO.h}"><ellipse cx="${l.at[0]}" cy="${l.at[1] + 32}" rx="44" ry="56" fill="#fff" filter="url(#hsoft)"/></mask>`).join('');
+  }
+  function lampOn(l) {
+    let best = 0;
+    for (const d of Object.values(S.devices)) if (devKind(d) === 'light' && d.caps.onoff && l.match.test(d.name)) best = Math.max(best, d.caps.dim == null ? 1 : Math.max(0.35, Number(d.caps.dim)));
+    return best;
   }
   function updateHero() {
     if (!heroEl) return;
     const n = nightness(); const e = energy();
     const lights = HERO.windows.map((w) => zoneLight(w.zones));
+    const lamps = HERO.lamps.map(lampOn);
     const t = S.roles.thermostat ? cap(S.roles.thermostat, 'measure_temperature') : null;
-    const sig = JSON.stringify([n.toFixed(2), lights, e.solar, e.soc, e.battPower, e.grid, e.house, t]);
+    const sig = JSON.stringify([n.toFixed(2), lights, lamps, e.solar, e.soc, e.battPower, e.grid, e.house, t]);
     if (sig === heroSig) return; heroSig = sig;
     heroEl.style.setProperty('--night', n.toFixed(3));
     const pts = (p) => p.map((q) => q.join(',')).join(' ');
     // binnenlicht: het verlichte nachtbeeld per raam laten doorschemeren, alleen als het donker is
     heroEl.querySelector('.hero-glow').innerHTML = n < 0.05 ? '' : HERO.windows.map((w, i) => lights[i]
-      ? `<image href="/img/huis-nacht-licht.jpg" x="0" y="0" width="${HERO.w}" height="${HERO.h}" mask="url(#hwm${i})" style="opacity:${(n * (0.45 + 0.55 * lights[i])).toFixed(2)}"/>` : '').join('');
+      ? `<image href="/img/huis-nacht-licht.jpg" x="0" y="0" width="${HERO.w}" height="${HERO.h}" mask="url(#hwm${i})" style="opacity:${(n * (0.45 + 0.55 * lights[i])).toFixed(2)}"/>` : '').join('')
+      + HERO.lamps.map((l, i) => lamps[i] ? `<image href="/img/huis-nacht-lamp.jpg" x="0" y="0" width="${HERO.w}" height="${HERO.h}" mask="url(#hlm-${l.id})" style="opacity:${(n * (0.5 + 0.5 * lamps[i])).toFixed(2)}"/>` : '').join('');
     heroEl.querySelector('.hero-hit').innerHTML = HERO.zones.map((z) => `<polygon class="hh-zone" points="${pts(z.poly)}" data-house="open" data-floor="${z.floor}"><title>${esc(z.label)}</title></polygon>`).join('');
     const sun = e.solar || 0; const bp = e.battPower;
     const battTxt = e.soc == null ? '' : `${nl(e.soc)}%${bp != null && Math.abs(bp) > 30 ? ` · ${bp > 0 ? 'laadt' : 'levert'} ${fmtW(Math.abs(bp))}` : ''}`;
