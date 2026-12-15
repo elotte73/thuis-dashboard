@@ -136,10 +136,12 @@ Tegel **School** op het Gezin-tabblad met de berichten van school.
 Op Overzicht staat het huis als foto (`public/img/huis-dag.jpg` en `huis-nacht.jpg`, 1344 x 756). Het nachtbeeld komt geleidelijk op als de zon onder gaat (berekend uit de zonnestand, geen internet nodig).
 
 - Ramen branden van binnenuit als er in de kamer erachter een lamp aan staat: per raam schemert `huis-nacht-licht.jpg` (nachtbeeld met alle ramen aan) door een zacht masker, met gloed op de gevel en een lichtplek op de grond. Homey-zones per raam staan in `HERO.windows` in `public/app.js`.
-- Buitenlampen aan de gevel (bij de voordeur, op de lange zijgevel en op de garage) schijnen naar beneden als ze aan zijn. Ze worden herkend aan de naam van de lamp in Homey: "voordeur", "zijgevel"/"zijkant" en "buiten" + "garage" (zie `HERO.lamps`).
+- Buitenlampen op de lange zijgevel en op de garage schijnen naar beneden als ze aan zijn. Ze worden herkend aan de naam van de lamp in Homey: "zijgevel"/"zijkant" en "buiten" + "garage" (zie `HERO.lamps`).
 - Tik op het dak (zolder), een verdieping, de garage of de tuin voor de plattegrond met bediening.
 - Live: opgewekte zonnestroom op het dak (tik voor Energie), verbruik van het huis, thuisbatterij, net en binnentemperatuur.
 - Via "3D-model" in de kop wissel je naar het oude 3D-model; de keuze wordt per apparaat onthouden.
+
+Plattegronden als foto: `public/img/plan-eerste.webp` is een fotorealistisch bovenaanzicht van de 1e verdieping (Gemini, op een ondergrond uit het 3D-model). Positie en maat in meters staan in `PLAN_IMG` in `public/app.js`. 's Avonds wordt de verdieping donker en lichten kamers met een lamp aan warm op.
 
 Nieuwe afbeeldingen? Vervang de twee jpg's met dezelfde afmetingen en hoek, anders kloppen de ramen en tikzones niet meer.
 

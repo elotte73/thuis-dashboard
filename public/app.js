@@ -263,7 +263,6 @@
     solarAt: [690, 165],
     // buitenlampen aan de gevel: Homey-lamp herkend aan de naam
     lamps: [
-      { id: 'voordeur', at: [372, 429], match: /voordeur|voorgevel|voorkant/i },
       { id: 'zijgevel', at: [681, 425], match: /zijgevel|zijkant|zijmuur|buitenlamp huis/i },
       { id: 'garage', at: [1064, 365], match: /garage.*buiten|buiten.*garage/i },
     ],
@@ -280,13 +279,19 @@
   const nightness = () => { const a = sunAltitude(); return Math.max(0, Math.min(1, (2 - a) / 8)); };
   const heroMode = () => { try { return localStorage.getItem('td-house-view') || 'foto'; } catch (e) { return 'foto'; } };
   // lampen per zone (ook in onderliggende zones), voor het oplichten van de ramen
+  const FLOOR_ZONES = new Set(['begane grond', 'eerste verdieping', 'zolder', 'thuis']);
   function zoneLight(names) {
     const want = new Set(names.map((n) => n.toLowerCase()));
     let best = 0;
     for (const d of Object.values(S.devices)) {
       if (devKind(d) !== 'light' || !d.caps.onoff) continue;
       let z = d.zone; let hit = false; let guard = 0;
-      while (z && S.zones[z] && guard++ < 6) { if (want.has(S.zones[z].name.toLowerCase())) { hit = true; break; } z = S.zones[z].parent; }
+      while (z && S.zones[z] && guard < 6) {
+        const nm = S.zones[z].name.toLowerCase();
+        // een verdiepingszone (zoals "Eerste verdieping") telt alleen voor lampen die er direct in hangen
+        if (want.has(nm) && (guard === 0 || !FLOOR_ZONES.has(nm))) { hit = true; break; }
+        z = S.zones[z].parent; guard++;
+      }
       if (hit) best = Math.max(best, d.caps.dim == null ? 1 : Math.max(0.35, Number(d.caps.dim)));
     }
     return best;
@@ -382,6 +387,10 @@
   }
 
   // ---------- plattegrond per verdieping ----------
+  // Fotorealistische bovenaanzichten (gemaakt op een ondergrond uit het 3D-model): positie en maat in meters
+  const PLAN_IMG = {
+    eerste: { src: '/img/plan-eerste.webp', x: -0.4605, z: -0.0456, w: 9.737, h: 14.472 },
+  };
   function planView() {
     const H = window.HOUSE; const fid = ui.house.floor || 'begane-grond';
     const fl = H.floors.find((f) => f.id === fid) || H.floors[1];
@@ -394,7 +403,20 @@
     const rooms = fl.rooms.filter((r) => r.poly).map((r) => `<path class="hp-room t-${r.type}${r.outside ? ' out' : ''}" d="${path(r.poly)}"/>`).join('');
     const area = (poly) => Math.abs(poly.reduce((a, p, i) => { const q = poly[(i + 1) % poly.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
     const labels = fl.rooms.filter((r) => r.name && (!r.poly || area(r.poly) >= 1)).map((r) => { const c = r.at || polyCentroid(r.poly); return `<text class="hp-label" x="${c[0].toFixed(2)}" y="${(c[1] - 0.25).toFixed(2)}">${esc(r.name)}</text>`; }).join('');
-    const walls = fl.outdoor ? '' : `<path class="hp-wall" d="${path(fl.outline)}"/>`;
+    const img = PLAN_IMG[fl.id];
+    const walls = fl.outdoor || img ? '' : `<path class="hp-wall" d="${path(fl.outline)}"/>`;
+    // foto als ondergrond; 's avonds worden kamers zonder licht donker en kamers met licht warm
+    let photo = '';
+    if (img) {
+      const n = nightness();
+      const litRooms = fl.rooms.filter((r) => r.poly && r.type !== 'label' && r.zones).map((r) => ({ r, lit: zoneLight(r.zones) })).filter((x) => x.lit);
+      const cut = litRooms.map((x) => `<path d="${path(x.r.poly)}" fill="#000" style="opacity:${(0.6 + 0.4 * x.lit).toFixed(2)}"/>`).join('');
+      const warm = litRooms.map((x) => `<path class="hp-lit" d="${path(x.r.poly)}" style="opacity:${(0.15 + 0.3 * n * x.lit).toFixed(2)}"/>`).join('');
+      const shade = n > 0.05 ? `<mask id="pm-${fl.id}" maskUnits="userSpaceOnUse" x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}"><path d="${path(fl.outline)}" fill="#fff" stroke="#fff" stroke-width="0.45" stroke-linejoin="round"/><g filter="url(#pm-soft)">${cut}</g></mask>
+        <filter id="pm-soft"><feGaussianBlur stdDeviation="0.12"/></filter>
+        <rect class="hp-dark" x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}" mask="url(#pm-${fl.id})" style="opacity:${(0.62 * n).toFixed(2)}"/>${warm}` : warm;
+      photo = `<image href="${img.src}" x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}" preserveAspectRatio="none"/>${shade}`;
+    }
     const sel = ui.houseSel && S.devices[ui.houseSel] ? S.devices[ui.houseSel] : null;
     const marks = here.map((p) => {
       const k = devKind(p.d); const on = devOn(p.d);
@@ -407,7 +429,7 @@
       <div class="card-head"><h2><button type="button" class="linkbtn" data-house="close">‹ Huis</button> ${esc(fl.name)}</h2>
         <div class="plan-acts">${ui.houseEdit ? '<span class="muted gz-small">Sleep een apparaat naar de juiste plek</span><button type="button" class="btn" data-house="edit">Klaar</button>' : '<button type="button" class="btn" data-house="edit">Plek aanpassen</button>'}</div></div>
       <div class="plan-tabs">${tabs}</div>
-      <div class="plan-wrap"><svg class="plan-svg${ui.houseEdit ? ' editing' : ''}" viewBox="${vb.map((v) => v.toFixed(2)).join(' ')}" preserveAspectRatio="xMidYMid meet" data-floor="${fl.id}">${rooms}${walls}${labels}${marks}</svg></div>
+      <div class="plan-wrap"><svg class="plan-svg${ui.houseEdit ? ' editing' : ''}" viewBox="${vb.map((v) => v.toFixed(2)).join(' ')}" preserveAspectRatio="xMidYMid meet" data-floor="${fl.id}">${img ? photo : `${rooms}${walls}${labels}`}${marks}</svg></div>
       ${sel ? houseDevPanel(sel) : '<p class="muted gz-small" style="margin:0">Tik op een lamp of stekker om hem aan of uit te zetten; tik op andere apparaten voor details.</p>'}
       ${loose.length && fl.id === 'buiten' ? `<div class="plan-loose"><span class="muted gz-small">Zonder kamer in Homey:</span> ${loose.map((d) => `<button type="button" class="chip" data-house="dev" data-id="${esc(d.id)}">${DEV_ICON[devKind(d)]} ${esc(d.name)}</button>`).join('')}</div>` : ''}
     </section></div>`;

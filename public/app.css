@@ -782,3 +782,5 @@ button.hb { pointer-events: auto; cursor: pointer; font: inherit; font-size: 13p
 @media (max-width: 700px) { .house-slot.is-foto { height: auto; } .hb, button.hb { font-size: 11px; padding: 3px 7px; } .hb-strip { left: 6px; top: auto; bottom: 6px; gap: 4px; max-width: 70%; } }
 @media (prefers-reduced-motion: reduce) { .hb-sun.live { animation: none; } .hero-img.night { transition: none; } }
 .hero-glow image { transition: opacity .8s ease; }
+.plan-svg .hp-dark { fill: #0b1020; pointer-events: none; }
+.plan-svg .hp-lit { fill: #ffb94d; mix-blend-mode: soft-light; pointer-events: none; }
