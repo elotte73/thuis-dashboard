@@ -240,17 +240,17 @@
   const HERO = {
     w: 1344, h: 756,
     windows: [
-      { zones: ['Gang'], poly: [[340, 407], [360, 410], [360, 452], [340, 449]] },
-      { zones: ['Woonkamer'], poly: [[408, 446], [475, 452], [520, 452], [520, 525], [475, 512], [410, 500]] },
-      { zones: ['Woonkamer'], poly: [[604, 437], [659, 420], [659, 482], [604, 500]] },
-      { zones: ['Woonkamer', 'Keuken'], poly: [[704, 402], [750, 381], [750, 460], [704, 470]] },
-      { zones: ['Keuken'], poly: [[790, 362], [832, 349], [832, 412], [790, 425]] },
+      { zones: ['Gang'], poly: [[340, 407], [360, 410], [360, 452], [340, 449]], ground: { dx: -10 } },
+      { zones: ['Woonkamer'], poly: [[408, 446], [475, 452], [520, 452], [520, 525], [475, 512], [410, 500]], ground: {} },
+      { zones: ['Woonkamer'], poly: [[604, 437], [659, 420], [659, 482], [604, 500]], ground: { ang: -25 } },
+      { zones: ['Woonkamer', 'Keuken'], poly: [[704, 402], [750, 381], [750, 460], [704, 470]], ground: { ang: -25 } },
+      { zones: ['Keuken'], poly: [[790, 362], [832, 349], [832, 412], [790, 425]], ground: { ang: -25 } },
       { zones: ['Slaapkamer Erik en Pauline'], poly: [[414, 297], [514, 311], [514, 385], [414, 370]] },
       { zones: ['Slaapkamer Erik en Pauline'], poly: [[298, 276], [357, 285], [357, 303], [298, 293]] },
       { zones: ['Eerste verdieping'], poly: [[704, 284], [742, 274], [742, 285], [704, 295]] },
       { zones: ['Hobby kamer'], poly: [[790, 252], [832, 242], [832, 297], [790, 310]] },
       { zones: ['Hobby Kamer'], poly: [[455, 212], [467, 212], [467, 240], [455, 240]] },
-      { zones: ['Garage'], poly: [[984, 334], [1036, 340], [1036, 382], [984, 377]] },
+      { zones: ['Garage'], poly: [[984, 334], [1036, 340], [1036, 382], [984, 377]], ground: { ang: 8 } },
     ],
     // tikzones -> plattegrond van die verdieping
     zones: [
@@ -291,9 +291,18 @@
     heroEl.innerHTML = `<img class="hero-img day" src="/img/huis-dag.jpg" alt="Ons huis overdag" draggable="false">
       <img class="hero-img night" src="/img/huis-nacht.jpg" alt="" draggable="false">
       <svg class="hero-svg" viewBox="0 0 ${HERO.w} ${HERO.h}" preserveAspectRatio="xMidYMid meet" aria-hidden="false">
-        <defs><filter id="hglow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9"/></filter></defs>
+        <defs><filter id="hsoft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>${heroMasks()}</defs>
         <g class="hero-glow"></g><g class="hero-hit"></g></svg>
       <div class="hero-badges"></div>`;
+  }
+  // per raam een zacht masker: het glas, een gloed eromheen en (begane grond) een lichtplek op de grond
+  function heroMasks() {
+    const pts = (p) => p.map((q) => q.join(',')).join(' ');
+    return HERO.windows.map((w, i) => {
+      const xs = w.poly.map((p) => p[0]); const ys = w.poly.map((p) => p[1]);
+      const g = w.ground ? `<ellipse cx="${(xs.reduce((a, b) => a + b, 0) / xs.length + (w.ground.dx || 0)).toFixed(0)}" cy="${Math.max(...ys) + 18}" rx="${((Math.max(...xs) - Math.min(...xs)) * 0.9).toFixed(0)}" ry="16" transform="rotate(${w.ground.ang || -12} ${(xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(0)} ${Math.max(...ys) + 18})" fill="#fff"/>` : '';
+      return `<mask id="hwm${i}" maskUnits="userSpaceOnUse" x="0" y="0" width="${HERO.w}" height="${HERO.h}"><g filter="url(#hsoft)"><polygon points="${pts(w.poly)}" fill="#fff" stroke="#fff" stroke-width="22" stroke-linejoin="round"/>${g}</g><polygon points="${pts(w.poly)}" fill="#fff"/></mask>`;
+    }).join('');
   }
   function updateHero() {
     if (!heroEl) return;
@@ -304,9 +313,9 @@
     if (sig === heroSig) return; heroSig = sig;
     heroEl.style.setProperty('--night', n.toFixed(3));
     const pts = (p) => p.map((q) => q.join(',')).join(' ');
-    const glowOp = 0.25 + 0.75 * n;
-    heroEl.querySelector('.hero-glow').innerHTML = HERO.windows.map((w, i) => lights[i]
-      ? `<polygon class="hg-halo" points="${pts(w.poly)}" filter="url(#hglow)" style="opacity:${(glowOp * lights[i]).toFixed(2)}"/><polygon class="hg-pane" points="${pts(w.poly)}" style="opacity:${(glowOp * (0.55 + 0.45 * lights[i])).toFixed(2)}"/>` : '').join('');
+    // binnenlicht: het verlichte nachtbeeld per raam laten doorschemeren, alleen als het donker is
+    heroEl.querySelector('.hero-glow').innerHTML = n < 0.05 ? '' : HERO.windows.map((w, i) => lights[i]
+      ? `<image href="/img/huis-nacht-licht.jpg" x="0" y="0" width="${HERO.w}" height="${HERO.h}" mask="url(#hwm${i})" style="opacity:${(n * (0.45 + 0.55 * lights[i])).toFixed(2)}"/>` : '').join('');
     heroEl.querySelector('.hero-hit').innerHTML = HERO.zones.map((z) => `<polygon class="hh-zone" points="${pts(z.poly)}" data-house="open" data-floor="${z.floor}"><title>${esc(z.label)}</title></polygon>`).join('');
     const sun = e.solar || 0; const bp = e.battPower;
     const battTxt = e.soc == null ? '' : `${nl(e.soc)}%${bp != null && Math.abs(bp) > 30 ? ` · ${bp > 0 ? 'laadt' : 'levert'} ${fmtW(Math.abs(bp))}` : ''}`;

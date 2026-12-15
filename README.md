@@ -135,7 +135,7 @@ Tegel **School** op het Gezin-tabblad met de berichten van school.
 
 Op Overzicht staat het huis als foto (`public/img/huis-dag.jpg` en `huis-nacht.jpg`, 1344 x 756). Het nachtbeeld komt geleidelijk op als de zon onder gaat (berekend uit de zonnestand, geen internet nodig).
 
-- Ramen lichten op als er in de kamer erachter een lamp aan staat (Homey-zones per raam staan in `HERO.windows` in `public/app.js`).
+- Ramen branden van binnenuit als er in de kamer erachter een lamp aan staat: per raam schemert `huis-nacht-licht.jpg` (nachtbeeld met alle ramen aan) door een zacht masker, met gloed op de gevel en een lichtplek op de grond. Homey-zones per raam staan in `HERO.windows` in `public/app.js`.
 - Tik op het dak (zolder), een verdieping, de garage of de tuin voor de plattegrond met bediening.
 - Live: opgewekte zonnestroom op het dak (tik voor Energie), verbruik van het huis, thuisbatterij, net en binnentemperatuur.
 - Via "3D-model" in de kop wissel je naar het oude 3D-model; de keuze wordt per apparaat onthouden.
