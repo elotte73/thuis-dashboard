@@ -390,6 +390,7 @@
   // Fotorealistische bovenaanzichten (gemaakt op een ondergrond uit het 3D-model): positie en maat in meters
   const PLAN_IMG = {
     eerste: { src: '/img/plan-eerste.webp', x: -0.4605, z: -0.0456, w: 9.737, h: 14.472 },
+    'begane-grond': { src: '/img/plan-begane-grond.jpg', x: -1.028, z: -0.357, w: 11.22, h: 15.17, bleed: true },
   };
   function planView() {
     const H = window.HOUSE; const fid = ui.house.floor || 'begane-grond';
@@ -409,10 +410,10 @@
     let photo = '';
     if (img) {
       const n = nightness();
-      const litRooms = fl.rooms.filter((r) => r.poly && r.type !== 'label' && r.zones).map((r) => ({ r, lit: zoneLight(r.zones) })).filter((x) => x.lit);
-      const cut = litRooms.map((x) => `<path d="${path(x.r.poly)}" fill="#000" style="opacity:${(0.6 + 0.4 * x.lit).toFixed(2)}"/>`).join('');
-      const warm = litRooms.map((x) => `<path class="hp-lit" d="${path(x.r.poly)}" style="opacity:${(0.15 + 0.3 * n * x.lit).toFixed(2)}"/>`).join('');
-      const shade = n > 0.05 ? `<mask id="pm-${fl.id}" maskUnits="userSpaceOnUse" x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}"><path d="${path(fl.outline)}" fill="#fff" stroke="#fff" stroke-width="0.45" stroke-linejoin="round"/><g filter="url(#pm-soft)">${cut}</g></mask>
+      const litRooms = fl.rooms.filter((r) => r.zones && (r.light || (r.poly && r.type !== 'label'))).map((r) => ({ r, p: r.light || r.poly, lit: zoneLight(r.zones) })).filter((x) => x.lit);
+      const cut = litRooms.map((x) => `<path d="${path(x.p)}" fill="#000" style="opacity:${(0.6 + 0.4 * x.lit).toFixed(2)}"/>`).join('');
+      const warm = litRooms.map((x) => `<path class="hp-lit" d="${path(x.p)}" style="opacity:${(0.15 + 0.3 * n * x.lit).toFixed(2)}"/>`).join('');
+      const shade = n > 0.05 ? `<mask id="pm-${fl.id}" maskUnits="userSpaceOnUse" x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}">${img.bleed ? `<rect x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}" fill="#fff"/>` : `<path d="${path(fl.outline)}" fill="#fff" stroke="#fff" stroke-width="0.45" stroke-linejoin="round"/>`}<g filter="url(#pm-soft)">${cut}</g></mask>
         <filter id="pm-soft"><feGaussianBlur stdDeviation="0.12"/></filter>
         <rect class="hp-dark" x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}" mask="url(#pm-${fl.id})" style="opacity:${(0.62 * n).toFixed(2)}"/>${warm}` : warm;
       photo = `<image href="${img.src}" x="${img.x}" y="${img.z}" width="${img.w}" height="${img.h}" preserveAspectRatio="none"/>${shade}`;

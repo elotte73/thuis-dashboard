@@ -141,7 +141,7 @@ Op Overzicht staat het huis als foto (`public/img/huis-dag.jpg` en `huis-nacht.j
 - Live: opgewekte zonnestroom op het dak (tik voor Energie), verbruik van het huis, thuisbatterij, net en binnentemperatuur.
 - Via "3D-model" in de kop wissel je naar het oude 3D-model; de keuze wordt per apparaat onthouden.
 
-Plattegronden als foto: `public/img/plan-eerste.webp` is een fotorealistisch bovenaanzicht van de 1e verdieping (Gemini, op een ondergrond uit het 3D-model). Positie en maat in meters staan in `PLAN_IMG` in `public/app.js`. 's Avonds wordt de verdieping donker en lichten kamers met een lamp aan warm op.
+Plattegronden als foto: `public/img/plan-begane-grond.jpg` en `public/img/plan-eerste.webp` zijn fotorealistische bovenaanzichten van de begane grond en de 1e verdieping (Gemini, op een ondergrond uit het 3D-model). Positie en maat in meters staan in `PLAN_IMG` in `public/app.js`. 's Avonds wordt de verdieping donker en lichten kamers met een lamp aan warm op.
 
 Nieuwe afbeeldingen? Vervang de twee jpg's met dezelfde afmetingen en hoek, anders kloppen de ramen en tikzones niet meer.
 

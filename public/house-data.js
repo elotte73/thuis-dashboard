@@ -25,9 +25,9 @@
       outline: g([[180, 105], [437, 105], [437, 236], [648, 236], [648, 828], [565, 828], [545, 858], [447, 858], [425, 828], [330, 828], [330, 765], [180, 765]]),
       rooms: [
         { id: 'woonkeuken', name: '', type: 'living', poly: g([[196, 120], [423, 120], [423, 250], [632, 250], [632, 812], [565, 812], [540, 842], [447, 842], [422, 812], [345, 812], [345, 578], [405, 578], [405, 330], [196, 330]]) },
-        { id: 'keuken', name: 'Keuken', type: 'label', at: g([[310, 235]])[0], zones: ['Keuken'] },
-        { id: 'eetkamer', name: 'Eetkamer', type: 'label', at: g([[520, 400]])[0] },
-        { id: 'woonkamer', name: 'Woonkamer', type: 'label', at: g([[480, 690]])[0], zones: ['Woonkamer'] },
+        { id: 'keuken', name: 'Keuken', type: 'label', at: g([[310, 235]])[0], zones: ['Keuken'], light: g([[196, 120], [423, 120], [423, 330], [196, 330]]) },
+        { id: 'eetkamer', name: 'Eetkamer', type: 'label', at: g([[520, 400]])[0], zones: ['Woonkamer'], light: g([[405, 250], [632, 250], [632, 540], [405, 540]]) },
+        { id: 'woonkamer', name: 'Woonkamer', type: 'label', at: g([[480, 690]])[0], zones: ['Woonkamer'], light: g([[345, 540], [632, 540], [632, 812], [565, 812], [540, 842], [447, 842], [422, 812], [345, 812]]) },
         { id: 'bijkeuken', name: 'Bijkeuken', type: 'utility', poly: g([[196, 335], [352, 335], [352, 445], [196, 445]]), zones: ['Bijkeuken'] },
         { id: 'kast', name: 'Kast', type: 'storage', poly: g([[358, 335], [385, 335], [405, 368], [405, 445], [358, 445]]) },
         { id: 'trap', name: '', type: 'stairs', poly: g([[196, 450], [405, 450], [405, 505], [196, 505]]) },
