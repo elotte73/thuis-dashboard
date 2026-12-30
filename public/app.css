@@ -784,3 +784,4 @@ button.hb { pointer-events: auto; cursor: pointer; font: inherit; font-size: 13p
 .hero-glow image { transition: opacity .8s ease; }
 .plan-svg .hp-dark { fill: #0b1020; pointer-events: none; }
 .plan-svg .hp-lit { fill: #ffb94d; mix-blend-mode: soft-light; pointer-events: none; }
+.hd-cover { display: inline-flex; gap: 6px; flex-wrap: wrap; }

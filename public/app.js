@@ -184,12 +184,14 @@
     if (c === 'socket') return 'socket';
     if (c === 'thermostat') return 'thermo';
     if (c === 'speaker') return 'speaker';
+    if (c === 'tv' || c === 'amplifier' || c === 'tvbox') return 'tv';
+    if (c === 'windowcoverings' || c === 'blinds' || c === 'curtain' || c === 'sunshade' || 'windowcoverings_state' in d.caps || 'windowcoverings_set' in d.caps) return 'cover';
     if (/^(washer|dryer|dishwasher|oven|oven_and_microwave|coffeemachine)$/.test(c)) return 'appliance';
     if (c === 'sensor' || c === 'homealarm' || c === 'doorbell' || c === 'camera') return 'sensor';
     if ('onoff' in d.caps) return 'socket';
     return 'other';
   };
-  const DEV_ICON = { light: '💡', socket: '🔌', thermo: '🌡', speaker: '🔊', appliance: '⚙', sensor: '◉', other: '•' };
+  const DEV_ICON = { light: '💡', socket: '🔌', thermo: '🌡', speaker: '🔊', tv: '📺', cover: '▤', appliance: '⚙', sensor: '◉', other: '•' };
   const devOn = (d) => (d.caps.speaker_playing === true) || (d.caps.onoff === true);
   const polyCentroid = (poly) => poly.reduce((a, p) => [a[0] + p[0] / poly.length, a[1] + p[1] / poly.length], [0, 0]);
 
@@ -440,6 +442,17 @@
     const rows = [];
     if ('onoff' in c) rows.push(`<button type="button" class="btn ${c.onoff ? 'primary' : ''}" data-house="toggle" data-id="${esc(d.id)}">${c.onoff ? 'Aan' : 'Uit'}</button>`);
     if ('dim' in c) rows.push(`<label class="hd-dim">Helderheid <input type="range" min="1" max="100" value="${Math.round((c.dim || 0) * 100)}" data-house-dim="${esc(d.id)}"></label>`);
+    if (k === 'cover') {
+      rows.push(`<span class="hd-cover"><button type="button" class="btn" data-house="cover" data-id="${esc(d.id)}" data-state="up">▲ Open</button><button type="button" class="btn" data-house="cover" data-id="${esc(d.id)}" data-state="idle">■ Stop</button><button type="button" class="btn" data-house="cover" data-id="${esc(d.id)}" data-state="down">▼ Dicht</button></span>`);
+      if ('windowcoverings_set' in c) rows.push(`<label class="hd-dim">Stand <input type="range" min="0" max="100" value="${Math.round((Number(c.windowcoverings_set) || 0) * 100)}" data-house-set="${esc(d.id)}"></label>`);
+    }
+    if (k === 'speaker' || k === 'tv') {
+      if ('speaker_playing' in c) rows.push(`<button type="button" class="btn" data-house="play" data-id="${esc(d.id)}">${c.speaker_playing ? '⏸ Pauze' : '▶ Afspelen'}</button>`);
+      if ('volume_set' in c) rows.push(`<label class="hd-dim">Volume <input type="range" min="0" max="100" value="${Math.round((Number(c.volume_set) || 0) * 100)}" data-house-vol="${esc(d.id)}"></label>`);
+      if ('volume_mute' in c) rows.push(`<button type="button" class="btn ${c.volume_mute ? 'primary' : ''}" data-house="mute" data-id="${esc(d.id)}">${c.volume_mute ? '🔇 Gedempt' : '🔈 Dempen'}</button>`);
+      if ('channel_up' in c) rows.push(`<span class="hd-cover"><button type="button" class="btn" data-house="btn" data-cap="channel_down" data-id="${esc(d.id)}">Zender −</button><button type="button" class="btn" data-house="btn" data-cap="channel_up" data-id="${esc(d.id)}">Zender +</button></span>`);
+      if (k === 'speaker') rows.push(`<button type="button" class="btn primary" data-house="music" data-id="${esc(d.id)}" data-tab="muziek">♫ Muziek kiezen</button>`);
+    }
     if ('target_temperature' in c) rows.push(`<span class="hd-temp"><button type="button" class="btn" data-house="temp" data-id="${esc(d.id)}" data-delta="-0.5">−</button><strong>${nl(c.target_temperature, 1)}°</strong><button type="button" class="btn" data-house="temp" data-id="${esc(d.id)}" data-delta="0.5">+</button></span>`);
     const facts = [];
     if (c.measure_temperature != null) facts.push(`${nl(c.measure_temperature, 1)} °C`);
@@ -449,6 +462,8 @@
     if (c.display_status) facts.push(String(c.display_status));
     if (c.alarm_motion != null) facts.push(c.alarm_motion ? 'beweging' : 'geen beweging');
     if (c.alarm_contact != null) facts.push(c.alarm_contact ? 'open' : 'dicht');
+    if (k === 'cover' && c.windowcoverings_set != null) facts.push(`${Math.round(Number(c.windowcoverings_set) * 100)}% open`);
+    else if (k === 'cover' && c.windowcoverings_state) facts.push(({ up: 'gaat open', down: 'gaat dicht', idle: 'staat stil' })[c.windowcoverings_state] || c.windowcoverings_state);
     if (k === 'speaker' && c.speaker_track) facts.push(`${c.speaker_playing ? '▶' : '⏸'} ${c.speaker_track}`);
     return `<div class="hd-panel"><div><b>${DEV_ICON[k]} ${esc(d.name)}</b><br><small class="muted">${esc(zone)}${d.available === false ? ' · niet bereikbaar' : ''}${facts.length ? ` · ${esc(facts.join(' · '))}` : ''}</small></div>
       <div class="hd-ctrl">${rows.join('')}${ui.houseEdit && S.settings.housePlaces && S.settings.housePlaces[d.id] ? `<button type="button" class="linkbtn" data-house="reset" data-id="${esc(d.id)}">Automatische plek</button>` : ''}<button type="button" class="linkbtn" data-house="unsel">Sluiten</button></div></div>`;
@@ -475,12 +490,19 @@
       ui.houseSel = id;
     } else if (k === 'toggle') { const d = S.devices[id]; try { await setCap(id, 'onoff', !d.caps.onoff); d.caps.onoff = !d.caps.onoff; } catch (e) { toast(e.message); } }
     else if (k === 'temp') { const d = S.devices[id]; const t = Math.round(((Number(d.caps.target_temperature) || 19) + Number(b.dataset.delta)) * 2) / 2; try { await setCap(id, 'target_temperature', t); d.caps.target_temperature = t; } catch (e) { toast(e.message); } }
+    else if (k === 'cover') { try { await setCap(id, 'windowcoverings_state', b.dataset.state); toast(({ up: 'Screen gaat open', down: 'Screen gaat dicht', idle: 'Screen gestopt' })[b.dataset.state]); } catch (e) { toast(e.message); } }
+    else if (k === 'play') { const d = S.devices[id]; try { await setCap(id, 'speaker_playing', !d.caps.speaker_playing); d.caps.speaker_playing = !d.caps.speaker_playing; } catch (e) { toast(e.message); } }
+    else if (k === 'mute') { const d = S.devices[id]; try { await setCap(id, 'volume_mute', !d.caps.volume_mute); d.caps.volume_mute = !d.caps.volume_mute; } catch (e) { toast(e.message); } }
+    else if (k === 'btn') { try { await setCap(id, b.dataset.cap, true); } catch (e) { toast(e.message); } }
+    else if (k === 'music') { ui.speaker = id; ui.speakerAt = Date.now(); try { localStorage.setItem('td-speaker', id); } catch (e) { /* geen opslag */ } ui.house = null; ui.houseSel = null; }
     else if (k === 'reset') { try { S.settings = await api('PUT', '/api/settings', { housePlaces: { [id]: null } }); } catch (e) { toast(e.message); } }
     ui.lastOvHtml = ''; schedule();
   });
   document.addEventListener('change', async (ev) => {
-    const id = ev.target.dataset && ev.target.dataset.houseDim; if (!id) return;
-    try { await setCap(id, 'dim', Number(ev.target.value) / 100); } catch (e) { if (window.tdToast) window.tdToast(e.message); }
+    const ds = ev.target.dataset || {};
+    const map = [['houseDim', 'dim'], ['houseSet', 'windowcoverings_set'], ['houseVol', 'volume_set']].find(([k]) => ds[k]);
+    if (!map) return;
+    try { await setCap(ds[map[0]], map[1], Number(ev.target.value) / 100); } catch (e) { if (window.tdToast) window.tdToast(e.message); }
   });
   // slepen in de bewerkmodus
   document.addEventListener('pointerdown', (ev) => {
